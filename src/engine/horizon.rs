@@ -78,8 +78,8 @@ mod tests {
         template.columns.insert(pos, origin);
         let template = Arc::new(template);
         let mut horizon = Horizon::new(template.clone(), limits)?;
-        let (_, input) = crossbeam_channel::bounded(1);
-        let (output, _rx) = tokio::sync::mpsc::channel(8);
+        let (_, input) = crate::lanes::bounded(1);
+        let (output, _rx) = crate::lanes::bounded(8);
         let mut player = Player::new(1, offline("Test", [127, 0, 0, 1].into()), input, output);
         let route = horizon.route([1., 0.]);
         assert_eq!(route.len(), 129 * 129 - 17 * 17);

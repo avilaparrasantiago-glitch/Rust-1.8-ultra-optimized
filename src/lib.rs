@@ -1,5 +1,6 @@
 pub mod anvil;
 pub mod arena;
+mod lanes;
 mod commands;
 pub mod config;
 pub mod crafting;

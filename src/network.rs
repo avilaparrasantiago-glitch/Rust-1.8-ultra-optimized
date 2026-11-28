@@ -160,6 +160,7 @@ pub async fn serve(
             .map_err(io::Error::other)?,
         slots: Arc::new(Semaphore::new(n * 4)),
     });
+    manager.pin_io()?;
     let net = Rc::new(Network {
         profiles,
         gate: Arc::new(Semaphore::new(manager.cfg.max_players)),
@@ -347,8 +348,8 @@ async fn session(
         }
     };
     let _permit = permit;
-    let (actions, inbox) = crossbeam_channel::bounded(96);
-    let (out, mut packets) = mpsc::channel(192);
+    let (actions, inbox) = crate::lanes::bounded(96);
+    let (out, packets) = crate::lanes::bounded(192);
     eprintln!("{} joined from {}", identity.name, identity.ip);
     let (lease, profile) = match net.profiles.claim(identity.uuid).await {
         Ok(p) => p,
@@ -404,8 +405,11 @@ async fn session(
             while batch.len() < 192 {
                 match packets.try_recv() {
                     Ok(p) => batch.push(p),
-                    Err(mpsc::error::TryRecvError::Empty) => break,
-                    Err(_) => return Ok(()),
+                    Err(crossbeam_channel::TryRecvError::Empty) => break,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) if batch.is_empty() => {
+                        return Ok(());
+                    }
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => break,
                 }
             }
             if batch.is_empty() {

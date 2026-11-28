@@ -28,7 +28,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc;
+use crate::lanes;
 
 const ENTITIES_PER_ROOM: usize = 1024;
 
@@ -50,8 +50,8 @@ pub struct Player {
     pub scores: HashMap<String, i32>,
     pub team: String,
     pub inv: Inventory,
-    pub input: Receiver<Action>,
-    output: mpsc::Sender<Packet>,
+    input: lanes::Consumer<Action>,
+    output: lanes::Producer<Packet>,
     failed: AtomicBool,
     pub ground: bool,
     pub flying: bool,
@@ -82,11 +82,11 @@ pub struct Player {
     pub deaths: i32,
 }
 impl Player {
-    pub fn new(
+    pub(crate) fn new(
         id: i32,
         identity: Identity,
-        input: Receiver<Action>,
-        output: mpsc::Sender<Packet>,
+        input: lanes::Consumer<Action>,
+        output: lanes::Producer<Packet>,
     ) -> Self {
         Self {
             lease: None,
@@ -222,7 +222,13 @@ pub struct Lane {
     enter: Sender<(Box<Player>, bool)>,
     occupants: AtomicUsize,
 }
+fn room_core(cores: &[core_affinity::CoreId], index: usize) -> core_affinity::CoreId {
+    let rooms = if cores.len() > 1 { &cores[1..] } else { cores };
+    rooms[index % rooms.len()]
+}
+
 pub struct Manager {
+    cores: Vec<core_affinity::CoreId>,
     pub node_id: uuid::Uuid,
     pub mesh: std::sync::OnceLock<tokio::sync::mpsc::Sender<String>>,
     pub cfg: Arc<Config>,
@@ -235,9 +241,21 @@ pub struct Manager {
     threads: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 impl Manager {
+    pub(crate) fn pin_io(&self) -> io::Result<()> {
+        if core_affinity::set_for_current(self.cores[0]) {
+            Ok(())
+        } else {
+            Err(io::Error::other("could not pin network thread"))
+        }
+    }
+
     pub fn new(cfg: Config, template: Template, seed: i64) -> io::Result<Arc<Self>> {
         template.spawn()?;
+        let cores = core_affinity::get_core_ids()
+            .filter(|ids| !ids.is_empty())
+            .ok_or_else(|| io::Error::other("no available CPU for network thread"))?;
         let mgr = Arc::new(Self {
+            cores,
             node_id: uuid::Uuid::new_v4(),
             mesh: Default::default(),
             cfg: Arc::new(cfg),
@@ -302,7 +320,7 @@ impl Manager {
             .get(name)
             .map(|p| crate::scripts::Scripts::start(p.clone()))
             .transpose()?;
-        let index = map.len();
+        let core = room_core(&self.cores, map.len());
         let mgr = self.clone();
         let local = lane.clone();
         let normal = self.cfg.arena_file.is_none()
@@ -455,10 +473,8 @@ impl Manager {
         let handle = std::thread::Builder::new()
             .name(format!("world-{name}"))
             .spawn(move || {
-                if let Some(cores) = core_affinity::get_core_ids()
-                    && !cores.is_empty()
-                {
-                    core_affinity::set_for_current(cores[index % cores.len()]);
+                if !core_affinity::set_for_current(core) {
+                    eprintln!("Could not pin simulation thread to CPU {}", core.id);
                 }
                 Room {
                     distances,
@@ -1028,7 +1044,7 @@ impl Room {
         let start = Instant::now();
         for pair in 0..16 {
             // Keep room for ordinary play packets on a slow connection.
-            if player.output.capacity() < 16
+            if player.output.remaining() < 16
                 || (pair > 0 && start.elapsed() >= Duration::from_millis(2))
             {
                 break;
@@ -1124,7 +1140,7 @@ impl Room {
         };
         let player = &mut self.players[i];
         for _ in 0..16 {
-            if player.output.capacity() < 16 {
+            if player.output.remaining() < 16 {
                 return;
             }
             let Some(pos) = player.far_unload.pop() else {
@@ -1147,7 +1163,7 @@ impl Room {
                 .range((after.map_or(Unbounded, Excluded), Unbounded))
                 .enumerate()
             {
-                if n >= 16 || player.output.capacity() < 16 {
+                if n >= 16 || player.output.remaining() < 16 {
                     return;
                 }
                 player.send(p::block(block, state));
@@ -1169,7 +1185,7 @@ impl Room {
                     && horizon.get(*p).is_some()
             })
         {
-            if player.output.capacity() >= 16
+            if player.output.remaining() >= 16
                 && let Some(packet) = horizon.pair(first, second)
                 && packet.encoded(256).is_ok_and(|frame| frame.len() <= budget)
             {
@@ -1187,7 +1203,7 @@ impl Room {
             }
         }
         for index in (end.saturating_sub(8)..end).rev() {
-            if player.output.capacity() < 16 {
+            if player.output.remaining() < 16 {
                 break;
             }
             let pos = player.far_pending[index];
@@ -1629,4 +1645,18 @@ fn clear_ray(w: &World, a: [f64; 3], b: [f64; 3]) -> bool {
             ],
         )
     })
+}
+
+#[cfg(test)]
+mod io_affinity_tests {
+    use super::room_core;
+
+    #[test]
+    fn rooms_rotate_over_non_io_cores() {
+        let cores = [2, 5, 9].map(|id| core_affinity::CoreId { id });
+        assert_eq!(room_core(&cores, 0).id, 5);
+        assert_eq!(room_core(&cores, 1).id, 9);
+        assert_eq!(room_core(&cores, 2).id, 5);
+        assert_eq!(room_core(&cores[..1], 2).id, 2);
+    }
 }

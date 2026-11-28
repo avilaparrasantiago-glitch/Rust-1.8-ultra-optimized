@@ -290,8 +290,8 @@ mod tests {
         let mut players = Vec::new();
         let mut receivers = Vec::new();
         for i in 0..3 {
-            let (_, input) = crossbeam_channel::bounded(1);
-            let (output, rx) = tokio::sync::mpsc::channel(16);
+            let (_, input) = crate::lanes::bounded(1);
+            let (output, rx) = crate::lanes::bounded(16);
             let mut p = Player::new(i, offline("Test", [127, 0, 0, 1].into()), input, output);
             if i < 2 {
                 p.loaded.insert((0, 0));

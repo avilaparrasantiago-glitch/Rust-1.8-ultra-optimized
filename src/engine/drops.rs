@@ -172,8 +172,8 @@ mod tests {
         let mut players = Vec::new();
         let mut outputs = Vec::new();
         for i in 0..2 {
-            let (_, input) = crossbeam_channel::bounded(1);
-            let (output, rx) = tokio::sync::mpsc::channel(8);
+            let (_, input) = crate::lanes::bounded(1);
+            let (output, rx) = crate::lanes::bounded(8);
             let mut p = Player::new(
                 i,
                 crate::identity::offline("Test", [127, 0, 0, 1].into()),

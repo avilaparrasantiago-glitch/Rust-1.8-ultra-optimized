@@ -23,7 +23,7 @@ Estado contrastado con los puntos de entrada del código. Las referencias descri
 | Loop de tick 50 ms | CUBIERTO | engine.rs:375-492 | 
 | Cero asignaciones en el tick | PARCIAL | engine.rs, `Room::visibility`, reconstruye colecciones por jugador. También se crean paquetes durante el tick. Falta medir el loop completo bajo carga. | 
 | Frecuencia adaptativa y oclusión | PARCIAL | engine.rs, `Room::visibility`, usa distancia y línea de visión para jugadores. T2.3 extiende los filtros de orientación y oclusión a jugadores y entidades no jugador. Falta medir el ahorro de ancho de banda con carga. | 
-| Thread-per-core con pinning de I/O y sala elástica progresiva | FALTA | main.rs:83-91 usa `current_thread`+`LocalSet`; pinning solo en hilos de sim por mundo (engine.rs:299-303). Falta particionado intra-mundo progresivo de 7 niveles para salas masivas (T3.3). | 
+| Thread-per-core con pinning de I/O y sala elástica progresiva | PARCIAL | T3.1 fija el hilo de red y comunica cada conexión con su sala mediante dos colas acotadas. T3.2 distribuye las conexiones entre hilos y T3.3 aborda la ejecución intra-mundo. |
 
 ### 2. Protocolo 47 — PARCIAL
 
@@ -240,7 +240,11 @@ En `FONTS EXTRAS/tests/exploration_load.py`, dos clientes recorrieron tres mundo
 
 ### Fase 3 — Runtime thread-per-core y sala elástica progresiva
 
-* \[ \] **T3.1** Pinning del hilo de I/O con `core_affinity` + canales SPSC `crossbeam` entre I/O y sim (main.rs:83-91, engine.rs:299-303).
+* [x] **T3.1 — Afinidad de E/S y canales SPSC por conexión.** `Manager::new` captura los núcleos permitidos. `network::serve` fija el hilo de red al primero tras crear el pool de compresión. Cada sala rota entre los restantes o comparte el único disponible. `src/lanes.rs` encapsula Crossbeam 0.5.17 con extremos de propietario único. La ruta de juego conserva las capacidades de 96 acciones y 192 paquetes, la reserva para tráfico ordinario y la detección de cierre. La salida drena el último lote pendiente al cerrarse el productor.
+
+  **Verificación del 28-11-2026 (Windows x64, Intel i3-1005G1).** Cargo check y Clippy con advertencias como errores pasaron. Nextest completó 96 pruebas y omitió tres mediciones de terreno reservadas a release. Pasaron las 15 pruebas TCP del árbol de trabajo, incluidas desconexión, promoción de cola y transferencia. Con cuatro clientes de Protocolo 47 en una arena plana y 60 peticiones de autocompletado por cliente, Windows informó una máscara de afinidad del hilo principal de 0xF en la base 20a810b y 0x1 en T3.1. En perfil dev, el histograma situó el p99 del tick en ≤10 ms sobre 82 ticks en la base y ≤20 ms sobre 72 ticks en T3.1. Ambas ejecuciones registraron cero ticks por encima de 50 ms y cero desbordamientos. La muestra es corta y los límites son intervalos del histograma.
+
+  **Coste de las colas.** En un hilo, 10.000 lotes de 48 acciones y respuestas enteras registraron cero asignaciones tras el calentamiento. Criterion (Rust GNU optimizado, 30 muestras, 1 s de calentamiento y 3 s de medición) estimó 2,48 µs por lote con intervalo de 2,40–2,57 µs. El perfil local está en `target/t31-lanes.svg`. La medición de asignaciones abarca las colas. Quedan por medir el tick completo y la carga sostenida con múltiples hilos de E/S en T3.2.
 
 * \[ \] **T3.2** Distribuir las conexiones entre los hilos de I/O fijados por núcleo, con buffers `BytesMut` reutilizados, en lugar de concentrarlas en un único `LocalSet`.
 
@@ -301,9 +305,11 @@ En `FONTS EXTRAS/tests/exploration_load.py`, dos clientes recorrieron tres mundo
 
 ## Siguiente bloque
 
+**T3.2 — Reparto de conexiones.** Distribuir las conexiones entre hilos de E/S fijados por núcleo y reutilizar sus búferes. La comparación de T3.1 se recoge en la fase 3.
+
 El proyecto se publica en el workspace de Cargo como `syrust-engine` y se ejecuta con `cargo run --bin syrust`. La marca que reciben los clientes es SyRust. Los identificadores históricos de archivos de mundo, permisos, métricas y forwarding se conservan para que los datos y las integraciones existentes sigan funcionando.
 
-**T2.4b-1b (restante) & T2.4f — Paralelismo `rayon` de 2 olas (primers + 4-color checkerboard), `heightmap` `O(1)` y Horizonte Lejano (hasta 64 chunks / 1.024 bloques).** Completar los puntos 3, 4 y 5 de `T2.4b-1b` en `src/overworld/populated.rs` (batching paralelo de `primer()` con `rayon`, decoración paralela por cubos disjuntos `(cx & 1, cz & 1)` y `heightmap: [u8; 256]` `O(1)` en `Raw`), y habilitar la entrega radial de horizonte lejano (`T2.4f`: `simulation_distance` activo vs `horizon_view_distance` hasta 64 chunks cacheados en `Arc<Bytes>`). Después completar Aldeas/animales/nieve/hielo (`T2.4b-4`) para cerrar toda la Fase 2 y pasar a la Fase 3 (`T3.1`–`T3.3`).
+**Antecedentes de la fase 2 · T2.4b-1b (restante) & T2.4f — Paralelismo `rayon` de 2 olas (primers + 4-color checkerboard), `heightmap` `O(1)` y Horizonte Lejano (hasta 64 chunks / 1.024 bloques).** Completar los puntos 3, 4 y 5 de `T2.4b-1b` en `src/overworld/populated.rs` (batching paralelo de `primer()` con `rayon`, decoración paralela por cubos disjuntos `(cx & 1, cz & 1)` y `heightmap: [u8; 256]` `O(1)` en `Raw`), y habilitar la entrega radial de horizonte lejano (`T2.4f`: `simulation_distance` activo vs `horizon_view_distance` hasta 64 chunks cacheados en `Arc<Bytes>`). Después completar Aldeas/animales/nieve/hielo (`T2.4b-4`) para cerrar toda la Fase 2 y pasar a la Fase 3 (`T3.1`–`T3.3`).
 
 **Evidencia de la revisión documental.** En la base `f1be68c` se inspeccionaron las entradas de generación, persistencia, tick, física, redstone y comandos. Se contrastaron las clases de los JAR oficiales mediante los mappings MCP, se contaron los comandos de ambas ramas del constructor y se ejecutó GenLayer en las dos versiones. Los archivos de este bloque son `ARCHITECTURE.md`, `ROADMAP.md` y `checklist.md`. Las cifras siguientes describen el generador original de SyRust. La comparación de bloques de las tres dimensiones, las trazas de mecánicas y el rendimiento del futuro perfil Vanilla están pendientes.
 

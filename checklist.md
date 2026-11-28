@@ -27,7 +27,7 @@
 
 ## Fase 3 · Ejecución por núcleo y sala elástica progresiva
 
-- [ ] T3.1 · Fijar los hilos de entrada y salida a núcleos y conectarlos a la simulación mediante canales SPSC.
+- [x] T3.1 · Hilo de E/S fijado a un núcleo y colas SPSC acotadas en ambos sentidos por conexión.
 - [ ] T3.2 · Repartir conexiones entre esos hilos y reutilizar sus búferes.
 - [ ] T3.3 · Estructurar el tick de 50 ms en cuatro fases deterministas (`Ingress` → `Core` → `Game` → `Egress`) e implementar la escalera progresiva de 7 niveles con 10 % de histéresis (`1–150` → `500` → `1.000` → `3.000` → `5.000` → `8.000` → `10.000+` jugadores por sala).
 

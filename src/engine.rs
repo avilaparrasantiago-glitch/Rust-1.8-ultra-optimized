@@ -241,12 +241,8 @@ pub struct Manager {
     threads: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 impl Manager {
-    pub(crate) fn pin_io(&self) -> io::Result<()> {
-        if core_affinity::set_for_current(self.cores[0]) {
-            Ok(())
-        } else {
-            Err(io::Error::other("could not pin network thread"))
-        }
+    pub(crate) fn io_cores(&self) -> &[core_affinity::CoreId] {
+        &self.cores
     }
 
     pub fn new(cfg: Config, template: Template, seed: i64) -> io::Result<Arc<Self>> {
@@ -254,12 +250,13 @@ impl Manager {
         let cores = core_affinity::get_core_ids()
             .filter(|ids| !ids.is_empty())
             .ok_or_else(|| io::Error::other("no available CPU for network thread"))?;
+        let metrics = Arc::new(Metrics::for_io(cores.len()));
         let mgr = Arc::new(Self {
             cores,
             node_id: uuid::Uuid::new_v4(),
             mesh: Default::default(),
             cfg: Arc::new(cfg),
-            metrics: Arc::new(Metrics::default()),
+            metrics,
             seed,
             template: Arc::new(template),
             lanes: RwLock::new(BTreeMap::new()),

@@ -7,6 +7,7 @@ use tokio::{
 
 #[derive(Default)]
 pub struct Metrics {
+    pub(crate) io_connections: Box<[AtomicU64]>,
     pub players: AtomicUsize,
     pub ticks: AtomicU64,
     pub overruns: AtomicU64,
@@ -23,6 +24,13 @@ const MICROS: [u64; 11] = [
     100, 250, 500, 1000, 2500, 5000, 10000, 20000, 35000, 50000, 100000,
 ];
 impl Metrics {
+    pub(crate) fn for_io(workers: usize) -> Self {
+        Self {
+            io_connections: (0..workers).map(|_| AtomicU64::new(0)).collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn tick(&self, us: u64) {
         let n = MICROS.partition_point(|&x| x < us);
         self.buckets[n].fetch_add(1, Relaxed);
@@ -34,6 +42,14 @@ impl Metrics {
     pub fn render(&self) -> String {
         use std::fmt::Write;
         let mut s = String::new();
+        for (worker, count) in self.io_connections.iter().enumerate() {
+            writeln!(
+                s,
+                "coral_io_connections_total{{worker=\"{worker}\"}} {}",
+                count.load(Relaxed)
+            )
+            .unwrap();
+        }
         let mut cumulative = 0;
         for (i, v) in self.buckets.iter().enumerate() {
             cumulative += v.load(Relaxed);

@@ -16,14 +16,14 @@ Estado contrastado con los puntos de entrada del código. Las referencias descri
 
 | Aspecto | Estado | Evidencia | 
 | ----- | ----- | ----- | 
-| io_uring en Linux | CUBIERTO | main.rs:79-82, network.rs:28-29, `Socket::read/write` network.rs:33-69 | 
+| io_uring en Linux | IMPLEMENTADO | `network::serve` acepta sockets y cada hilo de `network::dispatch` crea su runtime io_uring. Falta verificar esta ruta en Linux tras T3.2. |
 | Batching de 50 ms, hasta 192 paquetes y compresión con rayon/libdeflate | CUBIERTO | network.rs:82-113, 390-423 agrupa frames del Protocolo 47 para una escritura y comprime cada frame por separado. Ahorro de ancho de banda sin medir. | 
 | Umbral de compresión 256/512 | CUBIERTO | network.rs:295-301, wire.rs:164-196 fija el umbral en el login según la carga. | 
 | Zero-copy broadcast `Packet(Arc<Shared>)` + `OnceLock<Bytes>` | CUBIERTO | wire.rs:199-233 | 
 | Loop de tick 50 ms | CUBIERTO | engine.rs:375-492 | 
-| Cero asignaciones en el tick | PARCIAL | engine.rs, `Room::visibility`, reconstruye colecciones por jugador. También se crean paquetes durante el tick. Falta medir el loop completo bajo carga. | 
+| Cero asignaciones en el tick | PARCIAL | En T3.2 el hilo de mundo instrumentado registró 42.858 asignaciones en 384 ticks con 12 clientes. Queda localizar y eliminar las asignaciones del tick. |
 | Frecuencia adaptativa y oclusión | PARCIAL | engine.rs, `Room::visibility`, usa distancia y línea de visión para jugadores. T2.3 extiende los filtros de orientación y oclusión a jugadores y entidades no jugador. Falta medir el ahorro de ancho de banda con carga. | 
-| Thread-per-core con pinning de I/O y sala elástica progresiva | PARCIAL | T3.1 fija el hilo de red y comunica cada conexión con su sala mediante dos colas acotadas. T3.2 distribuye las conexiones entre hilos y T3.3 aborda la ejecución intra-mundo. |
+| Thread-per-core con pinning de I/O y sala elástica progresiva | PARCIAL | T3.1 comunica cada conexión con su sala mediante dos colas acotadas. T3.2 distribuye las conexiones entre hilos fijados por CPU. La ejecución intra-mundo corresponde a T3.3. |
 
 ### 2. Protocolo 47 — PARCIAL
 
@@ -246,7 +246,13 @@ En `FONTS EXTRAS/tests/exploration_load.py`, dos clientes recorrieron tres mundo
 
   **Coste de las colas.** En un hilo, 10.000 lotes de 48 acciones y respuestas enteras registraron cero asignaciones tras el calentamiento. Criterion (Rust GNU optimizado, 30 muestras, 1 s de calentamiento y 3 s de medición) estimó 2,48 µs por lote con intervalo de 2,40–2,57 µs. El perfil local está en `target/t31-lanes.svg`. La medición de asignaciones abarca las colas. Quedan por medir el tick completo y la carga sostenida con múltiples hilos de E/S en T3.2.
 
-* \[ \] **T3.2** Distribuir las conexiones entre los hilos de I/O fijados por núcleo, con buffers `BytesMut` reutilizados, en lugar de concentrarlas en un único `LocalSet`.
+* [x] **T3.2 — Reparto de conexiones.** Desde la base `65bb20a`, `src/network.rs` entrega los sockets por turnos a `src/network/dispatch.rs`. Cada CPU permitida tiene un hilo con afinidad obligatoria, un runtime local y una cola de admisión de 32 sockets. Cada conexión permanece en ese hilo. Al cerrarse, puede devolver su `BytesMut` al almacén local de hasta 16 búferes de 8 KiB. `src/engine.rs` suministra las CPU y `src/metrics.rs` expone un contador de conexiones por hilo.
+
+  **Pruebas del 29-11-2026.** La prueba TCP de reparto falló en la base. En Windows GNU pasaron Cargo check, Clippy con advertencias como errores, 97 pruebas Nextest (3 omitidas) y las 17 pruebas TCP del árbol de trabajo. `FONTS EXTRAS/tests/protocol47.py` verifica dos vueltas de reparto con status/pong y el rechazo de un login duplicado sin interrumpir la primera sesión. La prueba unitaria del búfer comprueba que otra sesión reutiliza la misma dirección de memoria y que se descartan los búferes grandes.
+
+  **Carga medida en Windows x64, Intel i3-1005G1, Rust GNU, servidor dev.** Tras el calentamiento, 12 clientes pidieron sus estadísticas 300 veces cada uno. La base tardó 19,38 s (388 ticks) y T3.2 tardó 17,10 s (341 ticks). El p99 del tick cayó en el intervalo de hasta 5 ms en ambas ejecuciones, con cero ticks por encima de 50 ms y cero desbordamientos. Los cuatro hilos atendieron 4, 3, 3 y 3 conexiones, incluida la sonda de arranque. En la ejecución instrumentada se contaron 42.858 asignaciones en el hilo de mundo durante 384 ticks. La afinidad individual quedó sin corroborar por lectura externa de las máscaras de Windows.
+
+  **Latencia de conexión.** `benches/network_dispatch.rs` mide conexión TCP, status y ping. Criterion (30 muestras, 1 s de calentamiento, 3 s de medición) estimó 0,997 ms en la base y 1,009 ms en T3.2, sin diferencia significativa (p = 0,76). Registros locales en `target/t32-perf.log` y perfil en `target/t32-net.svg`. Queda pendiente ejecutar los controles TCP sobre el backend Linux io_uring.
 
 * \[ \] **T3.3 — Pipeline determinista de 4 fases y Sala Elástica Progresiva de 7 niveles.** Estructurar el bucle de 50 ms de `Room::run` en `Ingress` → `Core` → `Game` → `Egress` sobre el pool global de núcleos fijados. Implementar el escalado progresivo con **10 % de histéresis** definido en [ARCHITECTURE.md](ARCHITECTURE.md#progressive-7-tier-adaptive-elastic-room-execution-1-to-10000-players):
   - **Nivel 0 (1–150):** 1 hilo secuencial (0 sincronización, miles de salas simultáneas, 100 % Vanilla).
@@ -305,7 +311,7 @@ En `FONTS EXTRAS/tests/exploration_load.py`, dos clientes recorrieron tres mundo
 
 ## Siguiente bloque
 
-**T3.2 — Reparto de conexiones.** Distribuir las conexiones entre hilos de E/S fijados por núcleo y reutilizar sus búferes. La comparación de T3.1 se recoge en la fase 3.
+**T3.3 — Ejecución de la sala.** Estructurar el tick de 50 ms en cuatro fases deterministas e implementar los siete niveles de ejecución con un 10 % de histéresis definidos en `ARCHITECTURE.md`.
 
 El proyecto se publica en el workspace de Cargo como `syrust-engine` y se ejecuta con `cargo run --bin syrust`. La marca que reciben los clientes es SyRust. Los identificadores históricos de archivos de mundo, permisos, métricas y forwarding se conservan para que los datos y las integraciones existentes sigan funcionando.
 

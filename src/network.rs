@@ -1,18 +1,17 @@
+mod dispatch;
 use crate::{
     engine::{Manager, Player},
     identity::{self, Forwarding, Identity},
     input, packets as p,
     wire::{self, Cursor, Packet, WriteWire, invalid},
 };
-use bytes::{BufMut, Bytes, BytesMut};
+use bytes::{BufMut, Bytes};
 use std::{
-    cell::RefCell,
     collections::HashSet,
     io,
     net::IpAddr,
-    rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::Ordering::{Acquire, Relaxed},
     },
     time::Duration,
@@ -30,21 +29,6 @@ use tokio_uring::net::{TcpListener, TcpStream};
 
 struct Socket(TcpStream);
 impl Socket {
-    async fn read(&self, mut data: Vec<u8>) -> io::Result<(usize, Vec<u8>)> {
-        #[cfg(target_os = "linux")]
-        {
-            let (result, buf) = self.0.read(data).await;
-            Ok((result?, buf))
-        }
-        #[cfg(not(target_os = "linux"))]
-        loop {
-            self.0.readable().await?;
-            match self.0.try_read(&mut data) {
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                r => return Ok((r?, data)),
-            }
-        }
-    }
     async fn write(&self, data: Vec<u8>) -> io::Result<Vec<u8>> {
         #[cfg(target_os = "linux")]
         {
@@ -119,7 +103,7 @@ struct Network {
     gate: Arc<Semaphore>,
     queue: Arc<Semaphore>,
     forward: Option<Forwarding>,
-    ids: RefCell<HashSet<Uuid>>,
+    ids: Mutex<HashSet<Uuid>>,
 }
 struct Login<'a> {
     net: &'a Network,
@@ -127,7 +111,11 @@ struct Login<'a> {
 }
 impl Drop for Login<'_> {
     fn drop(&mut self) {
-        self.net.ids.borrow_mut().remove(&self.uuid);
+        self.net
+            .ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.uuid);
     }
 }
 struct Online(Arc<Manager>);
@@ -160,8 +148,7 @@ pub async fn serve(
             .map_err(io::Error::other)?,
         slots: Arc::new(Semaphore::new(n * 4)),
     });
-    manager.pin_io()?;
-    let net = Rc::new(Network {
+    let net = Arc::new(Network {
         profiles,
         gate: Arc::new(Semaphore::new(manager.cfg.max_players)),
         queue: Arc::new(Semaphore::new(1024)),
@@ -171,40 +158,66 @@ pub async fn serve(
         ids: Default::default(),
     });
     let handshakes = Arc::new(Semaphore::new(512));
+    let mut dispatch = dispatch::Dispatch::start(&net).await?;
     eprintln!("SyRust Protocol 47 listening on {}", net.manager.cfg.listen);
     loop {
         let (stream, peer) = listener.accept().await?;
         let Ok(permit) = handshakes.clone().try_acquire_owned() else {
             continue;
         };
-        stream.set_nodelay(true)?;
-        let net = net.clone();
-        tokio::task::spawn_local(async move {
-            let sock = Socket(stream);
-            let (tx, rx) = mpsc::channel(4);
-            // One persistent reader owns the TCP byte stream through handshake, queue and play.
-            tokio::select! {
-                _=read_frames(&sock,tx)=>{},
-                _=session(&sock,rx,&net,peer.ip(),permit)=>{},
-            }
-        });
+        #[cfg(target_os = "linux")]
+        let stream = {
+            use std::os::fd::{AsRawFd, BorrowedFd};
+            // SAFETY: the accepted stream owns this fd until the duplicate is created.
+            let fd = unsafe { BorrowedFd::borrow_raw(stream.as_raw_fd()) };
+            std::net::TcpStream::from(fd.try_clone_to_owned()?)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let stream = stream.into_std()?;
+        dispatch
+            .submit(dispatch::Connection {
+                stream,
+                ip: peer.ip(),
+                permit,
+            })
+            .await?;
     }
 }
-async fn read_frames(sock: &Socket, tx: mpsc::Sender<Bytes>) -> io::Result<()> {
-    let mut pending = BytesMut::with_capacity(8192);
-    let mut buf = vec![0u8; 8192];
+async fn read_frames(
+    sock: &Socket,
+    tx: mpsc::Sender<Bytes>,
+    pending: &mut dispatch::FrameBuffer,
+) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let mut scratch = vec![0; dispatch::READ_SIZE];
     loop {
-        while let Some(frame) = wire::split_frame(&mut pending)? {
-            tx.send(frame)
-                .await
-                .map_err(|_| io::ErrorKind::BrokenPipe)?;
+        while let Some(frame) = wire::split_frame(&mut pending.bytes)? {
+            tx.send(frame).await.map_err(|_| io::ErrorKind::BrokenPipe)?;
         }
-        let (n, b) = sock.read(buf).await?;
+        #[cfg(target_os = "linux")]
+        let n = {
+            let (result, buf) = sock.0.read(scratch).await;
+            scratch = buf;
+            let n = result?;
+            pending.bytes.extend_from_slice(&scratch[..n]);
+            n
+        };
+        #[cfg(not(target_os = "linux"))]
+        let n = {
+            sock.0.readable().await?;
+            if pending.bytes.len() == pending.bytes.capacity() {
+                pending.bytes.reserve(dispatch::READ_SIZE);
+            }
+            let mut dst = (&mut pending.bytes).limit(dispatch::READ_SIZE);
+            match sock.0.try_read_buf(&mut dst) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                result => result?,
+            }
+        };
+        pending.reusable &= pending.bytes.capacity() <= dispatch::READ_SIZE;
         if n == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        pending.extend_from_slice(&b[..n]);
-        buf = b;
     }
 }
 async fn next(rx: &mut mpsc::Receiver<Bytes>) -> io::Result<Bytes> {
@@ -284,7 +297,12 @@ async fn session(
     else {
         return Ok(());
     };
-    if !net.ids.borrow_mut().insert(identity.uuid) {
+    let admitted = net
+        .ids
+        .lock()
+        .map_err(|_| io::Error::other("login registry poisoned"))?
+        .insert(identity.uuid);
+    if !admitted {
         sock.send(p::disconnect(0, "Already connected"), None)
             .await?;
         return Ok(());

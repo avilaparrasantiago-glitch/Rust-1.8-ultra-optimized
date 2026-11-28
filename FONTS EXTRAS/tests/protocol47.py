@@ -157,6 +157,41 @@ def server(*, started=None, **overrides):
 
 
 class PlayTests(unittest.TestCase):
+    def test_connections_rotate_across_io_workers(self):
+        with server() as (port, metrics):
+            def counts():
+                with urllib.request.urlopen(f"http://127.0.0.1:{metrics}/metrics") as r:
+                    return [int(line.split()[-1]) for line in r.read().decode().splitlines()
+                            if line.startswith("coral_io_connections_total{")]
+
+            before = counts()
+            self.assertTrue(before, "expected one counter per pinned I/O worker")
+            # Two complete rotations, even when the process is restricted to one CPU.
+            for _ in range(2 * len(before)):
+                client = Client(port, 1)
+                try:
+                    client.send(0)
+                    client.until(0)
+                    token = struct.pack(">q", 123456)
+                    client.send(1, token)
+                    self.assertEqual(client.until(1), token)
+                finally:
+                    client.s.close()
+            after = counts()
+            # server() also opens one readiness probe before yielding the port.
+            self.assertEqual(sum(after), 2 * len(before) + 1)
+            self.assertLessEqual(max(after) - min(after), 1)
+
+    def test_duplicate_login_across_io_workers(self):
+        with server() as (port, _):
+            first = self.client(port)
+            first.login("Alice")
+            second = self.client(port)
+            second.send(0, string("Alice"))
+            self.assertIn(b"Already connected", second.until(0))
+            first.chat("/list")
+            first.until(2)
+
     def test_read_only_horizon_at_1024_blocks(self):
         # A sparse arena puts a real column at the visual limit and another
         # just outside. Use a raw Zstandard block for a self-contained fixture.

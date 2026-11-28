@@ -50,3 +50,7 @@ harness = false
 
 [profile.bench]
 debug = 1
+
+[[bench]]
+name = "network_dispatch"
+harness = false

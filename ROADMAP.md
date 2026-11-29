@@ -1,4 +1,4 @@
-# ROADMAP — SyRust
+﻿# ROADMAP — SyRust
 
 **SyRust** is a high-performance server engine and distributed network ecosystem for Minecraft Java 1.8.8 / 1.8.9 (Protocol 47) written from scratch in Rust.
 
@@ -11,7 +11,7 @@
 ## Next Active Block
 
 > **T4.1 — Anvil and Enchantment Table Windows and Transaction Validation**
-> Implement Anvil and Enchantment Table windows and transaction validation (`windows.rs` / `crafting.rs`).
+> Implement Anvil and Enchantment Table windows and transaction validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
 >
 > *Phase 2 Technical Debt Note:* Final optimizations for `T2.4b-1b` (`< 1.2 ms/col` cold generation) and sustained dense-load testing for `T2.4f` (64-chunk far horizon streaming) remain open for closure.
 
@@ -37,7 +37,7 @@
 - [x] **T0.2** Local SQLite startup via encoded URL path in `Profiles::open`.
 
 ### Phase 1 — Memory Core & ECS
-- [x] **T1.1** Generational non-player entity arena (`src/entities.rs`) with zero allocations after warm-up.
+- [x] **T1.1** Generational non-player entity arena (`src/sim/entities.rs`) with zero allocations after warm-up.
 - [x] **T1.2** Zero-copy entity broadcast (`Packet(Arc<Shared>)`) respecting the visibility grid.
 - [x] **T1.3** Block-break item drops and AABB proximity pickup.
 - [x] **T1.4** Experience orbs (spawn, magnetic pull, and pickup) backed by the entity arena.
@@ -55,12 +55,12 @@
 - [ ] **T2.4f** Far-horizon streaming (up to 64 chunks) decoupled from `simulation_distance` (validate tick allocations and sustained dense load).
 
 ### Phase 3 — Thread-per-Core Runtime & Elastic Room
-- [x] **T3.1** Per-core I/O affinity and bounded SPSC channels per connection (`src/lanes.rs`).
+- [x] **T3.1** Per-core I/O affinity and bounded SPSC channels per connection (`src/net/lanes.rs`).
 - [x] **T3.2** Connection dispatch across CPU-pinned threads and `BytesMut` buffer pooling.
 - [x] **T3.3** Deterministic 4-stage pipeline (`Ingress -> Core -> Game -> Egress`) and Progressive 7-Tier Elastic Room execution (1 to 10,000+ players) with 10% hysteresis.
 
 ### Phase 4 — Gameplay & Vanilla 1.8.9 Simulation
-- [ ] **T4.1** Anvil and Enchantment Table windows and validation (`windows.rs` / `crafting.rs`).
+- [ ] **T4.1** Anvil and Enchantment Table windows and validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
 - [ ] **T4.2** Component-driven Redstone (quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT, and torch burnout).
 - [ ] **T4.3** Mobs on `T1.1`: state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
 - [ ] **T4.4** Remaining inventory interactions (number-key hotbar swaps in containers and double-click stack collection).
@@ -70,7 +70,7 @@
 - [ ] **T4.8** Weather cycle, lightning, snow/ice accumulation, and `randomTicks` (`randomTickSpeed`).
 
 ### Phase 5 — Commands, Permissions & Extensibility
-- [ ] **T5.1** Integrate `0–4` permission levels and granular permission nodes into `profiles.rs`.
+- [ ] **T5.1** Integrate `0-4` permission levels and granular permission nodes into `src/infra/profiles.rs`.
 - [ ] **T5.2** Implement all 58 canonical 1.8.9 dedicated server commands, `PlayerSelector` (`@a/@p/@r/@e`), and `JsonToNBT` parser.
 - [ ] **T5.3** Complete `/world import` and distinguish `load` vs. `clone` semantics.
 - [ ] **T5.4** Extend Luau Host API with world read/write operations (`setblock`, `getblock`, `tp`) under server authority.

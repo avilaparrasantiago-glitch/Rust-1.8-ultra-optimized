@@ -8,6 +8,17 @@ Keep Java sources, compiled classes, JARs and other JVM reference artifacts unde
 
 Track [checklist.md](checklist.md) in Git. When a roadmap task or its status changes, update the checklist in the same commit as [ROADMAP.md](ROADMAP.md) so GitHub shows the same status in both documents.
 
+### Domain-Driven Source & Workspace Layout
+
+The game server engine in `src/` is organized into six decoupled domain modules, with future standalone executables and services (such as `crates/syrust-proxy/` in `T6.4`) isolated under `crates/<crate-name>/`:
+
+- `src/net/` (`mod.rs`, `dispatch.rs`, `lanes.rs`, `wire.rs`, `input.rs`, `packets.rs`): Protocol 47 wire framing, `libdeflate` compression, `Packet(Arc<Shared>)`, CPU-pinned connection dispatch, and lock-free SPSC queues.
+- `src/world/` (`mod.rs`, `arena.rs`, `anvil/`, `persistence.rs`, `legacy_terrain/`, `overworld/`, `nether/`, `end/`): Paletted chunk arenas, Anvil `.mca` persistence, async world saving, and isolated Overworld / Nether (`ChunkProviderHell`) / End (`ChunkProviderEnd`) generation.
+- `src/sim/` (`mod.rs`, `room.rs`, `world_manager.rs`, `combat.rs`, `tick.rs`, `scheduler.rs`, `elastic.rs`, `generation.rs`, `horizon.rs`, `entities.rs`, `drops.rs`, `visibility.rs`, `inventory.rs`, `windows.rs`, `crafting.rs`, `redstone.rs`): 50 ms 4-stage tick pipeline (`Ingress -> Core -> Game -> Egress`), 7-tier elastic rooms, multi-world transfers, combat, entities, visibility culling, inventories, crafting, and redstone.
+- `src/commands/` (`mod.rs`, `selector.rs`): Command registry, execution, and `@a`/`@p`/`@r`/`@e` target selectors.
+- `src/scripting/` (`mod.rs`): Sandboxed Luau runtime and hot-reload.
+- `src/infra/` (`mod.rs`, `config.rs`, `identity.rs`, `mesh.rs`, `metrics.rs`, `profiles.rs`): Configuration, HMAC identity forwarding, NATS/Redis mesh, telemetry metrics, and SQLx player profiles.
+
 You are tasked with architecting and advancing SyRust, a next-generation Minecraft 1.8.8 / 1.8.9 (Protocol 47) server engine and distributed network ecosystem written in Rust with strategic low-level native integrations. The foundational network stack, chunk packet lightweight bitmask optimizations, dynamic spawn calculation, persistent seed, and basic command/chat routing are already established.
 
 

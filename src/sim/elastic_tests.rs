@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn stationary_views_invalidate_on_geometry_membership_tier_and_edit() {
-    let (_, input) = crate::lanes::bounded(1);
-    let (out, _rx) = crate::lanes::bounded(192);
+    let (_, input) = crate::net::lanes::bounded(1);
+    let (out, _rx) = crate::net::lanes::bounded(192);
     let mut players = [Player::new(
         1,
-        crate::identity::offline("Viewer", [127, 0, 0, 1].into()),
+        crate::infra::identity::offline("Viewer", [127, 0, 0, 1].into()),
         input,
         out,
     )];
@@ -24,20 +24,20 @@ fn stationary_views_invalidate_on_geometry_membership_tier_and_edit() {
 
 #[test]
 fn bvh_matches_nearest_visible_players_with_ties_and_unloads() {
-    let (_, input) = crate::lanes::bounded(1);
-    let (out, packets) = crate::lanes::bounded(192);
+    let (_, input) = crate::net::lanes::bounded(1);
+    let (out, packets) = crate::net::lanes::bounded(192);
     let mut viewer = Player::new(
         -1,
-        crate::identity::offline("Viewer", [127, 0, 0, 1].into()),
+        crate::infra::identity::offline("Viewer", [127, 0, 0, 1].into()),
         input,
         out,
     );
     viewer.pos = [-0.25, 128., 0.];
     viewer.loaded.extend([(-1, 0), (0, 0)]);
     viewer.output.staged = true;
-    let world = crate::arena::World::new(
+    let world = crate::world::arena::World::new(
         "room".into(),
-        std::sync::Arc::new(crate::arena::Template::flat(0)),
+        std::sync::Arc::new(crate::world::arena::Template::flat(0)),
     );
     let mut index = Index::default();
     let tier = Tier(6);

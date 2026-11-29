@@ -80,8 +80,8 @@ pub(super) struct Target {
     look: [f32; 2],
     revision: u64,
     ground: bool,
-    spawn: std::sync::OnceLock<crate::wire::Packet>,
-    movement: std::sync::OnceLock<(crate::wire::Packet, crate::wire::Packet)>,
+    spawn: std::sync::OnceLock<crate::net::wire::Packet>,
+    movement: std::sync::OnceLock<(crate::net::wire::Packet, crate::net::wire::Packet)>,
 }
 
 impl Target {
@@ -229,7 +229,7 @@ impl Index {
         &self,
         node: usize,
         viewer: &mut Player,
-        world: &crate::arena::World,
+        world: &crate::world::arena::World,
         tier: Tier,
         tick: u64,
     ) {
@@ -254,7 +254,7 @@ impl Index {
         }
         for idx in n.range.clone() {
             let t = &self.targets[idx];
-            if t.id == viewer.id || !viewer.loaded.contains(&crate::arena::column(t.pos)) {
+            if t.id == viewer.id || !viewer.loaded.contains(&crate::world::arena::column(t.pos)) {
                 continue;
             }
             let d = super::distance(viewer.pos, t.pos);
@@ -281,7 +281,7 @@ impl Index {
     pub(super) fn track(
         &self,
         viewer: &mut Player,
-        world: &crate::arena::World,
+        world: &crate::world::arena::World,
         tier: Tier,
         tick: u64,
     ) {
@@ -314,14 +314,14 @@ impl Index {
         );
         viewer.removed.sort_unstable();
         if !viewer.removed.is_empty() {
-            viewer.send(crate::packets::destroy_many(&viewer.removed));
+            viewer.send(crate::net::packets::destroy_many(&viewer.removed));
         }
         for &(bits, id, idx) in &sorted {
             let t = &self.targets[idx];
             match viewer.seen.get(&id) {
                 None if viewer.output.remaining() > 0 => viewer.send(
                     t.spawn
-                        .get_or_init(|| crate::packets::spawn_player(id, t.uuid, t.pos, t.look))
+                        .get_or_init(|| crate::net::packets::spawn_player(id, t.uuid, t.pos, t.look))
                         .clone(),
                 ),
                 Some(&old)
@@ -331,8 +331,8 @@ impl Index {
                 {
                     let (position, head) = t.movement.get_or_init(|| {
                         (
-                            crate::packets::entity_pos(id, t.pos, t.look, t.ground),
-                            crate::packets::head(id, t.look[0]),
+                            crate::net::packets::entity_pos(id, t.pos, t.look, t.ground),
+                            crate::net::packets::head(id, t.look[0]),
                         )
                     });
                     viewer.send(position.clone());

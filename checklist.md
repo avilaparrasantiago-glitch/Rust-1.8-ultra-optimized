@@ -77,3 +77,16 @@
 - [ ] Resolve target selectors across both players and non-player entities without heap allocations.
 - [ ] Expose the active entity counter alongside server telemetry metrics.
 - [ ] Verify progressive tier transitions across all 7 tiers (with 10% hysteresis) from 150 up to 10,000 concurrent players at a constant 20.00 TPS using `rayon` spatial partitioning and proxy-side BVH multicasting.
+
+## Infrastructure: Domain-Driven Source Layout (2026-11-29)
+
+> Completed per AGENTS.md rules 14-16. No roadmap task number assigned (structural refactor).
+
+- [x] Moved 79 source files into 6 domain modules: `src/net/`, `src/world/`, `src/sim/`, `src/commands/`, `src/scripting/`, `src/infra/`
+- [x] Split `src/engine.rs` into `src/sim/room.rs`, `src/sim/world_manager.rs`, `src/sim/combat.rs`
+- [x] Extracted ChunkProviderHell and ChunkProviderEnd from `overworld/dimensions.rs` into `world/nether/` and `world/end/`
+- [x] Cleaned `FONTS EXTRAS/` of compiled artifacts; updated `.gitignore`
+- [x] `cargo check --workspace --locked`: 0 errors
+- [x] `cargo clippy --workspace -- -D warnings`: 0 errors, 0 warnings
+- [x] `cargo test --workspace --locked`: 105 passed, 4 ignored, 0 failed
+- [x] `protocol47.py`: 17 TCP integration tests passed

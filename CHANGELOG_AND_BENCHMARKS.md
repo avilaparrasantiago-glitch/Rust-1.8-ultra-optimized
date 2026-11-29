@@ -60,3 +60,22 @@ This document archives performance measurements, SHA-256 parity hashes, and test
   * Added unit and load tests (`src/sim/elastic_tests.rs`, `src/sim/room_load_tests.rs`), TCP load harness (`FONTS EXTRAS/tests/elastic_room.py`), and Java packet reference (`FONTS EXTRAS/tools/RoomPacketReference.java`).
   * Verification (`stable-x86_64-pc-windows-gnu`): `cargo check --workspace --locked` and `cargo clippy --workspace -- -D warnings` passed with 0 errors/warnings; `cargo test --workspace --locked` passed all 105 active tests (92 unit, 2 biomes, 3 entities, 1 repository, 7 terrain_parity; 4 ignored).
   * Release load test (`ten_thousand_players_through_room_pipeline` with `--release --ignored`): 10,000 local sessions across 120 ticks recorded `p50 5.9042 ms`, `p95 8.814 ms`, `p99 10.6269 ms`, and `0` tick overruns (`> 50 ms`).
+
+### Domain-Driven Directory Reorganization (2026-11-29)
+
+**Branch:** `refactor/domain-organization`  
+**Motivation:** AGENTS.md rules 14-16 mandate domain directories under `src/`.
+
+**Changes made:**
+
+- 79 files moved via `git mv` into 6 domain directories: `src/net/`, `src/world/`, `src/sim/`, `src/commands/`, `src/scripting/`, `src/infra/`
+- `src/engine.rs` (1,559 lines) split into `src/sim/room.rs`, `src/sim/world_manager.rs`, `src/sim/combat.rs`
+- `src/overworld/dimensions.rs` refactored into `src/world/nether/mod.rs` (ChunkProviderHell) + `src/world/end/mod.rs` (ChunkProviderEnd) + `src/world/mod.rs` (DimensionTerrain enum)
+- `FONTS EXTRAS/` cleaned of compiled `.class`/`.jar`/`.pyc`/`__pycache__` artifacts; `.gitignore` updated
+
+**Verification (stable-x86_64-pc-windows-gnu, Windows, Intel i3-1005G1):**
+
+- `cargo check --workspace --locked`: 0 errors
+- `cargo clippy --workspace -- -D warnings`: 0 errors, 0 warnings
+- `cargo test --workspace --locked`: 92 unit + 2 biomes + 3 entities + 1 repository + 7 terrain_parity = **105 passed, 4 ignored, 0 failed**
+- `protocol47.py` TCP integration: **17 tests in 42.493 s -- OK**

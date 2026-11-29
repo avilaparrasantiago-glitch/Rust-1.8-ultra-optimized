@@ -59,8 +59,6 @@ fn git_keeps_project_files_and_ignores_local_artifacts() -> Result<(), Box<dyn E
             ".gitignore",
             "Cargo.lock",
             "FONTS EXTRAS/notes.md",
-            "FONTS EXTRAS/target/Reference.class",
-            "FONTS EXTRAS/target/server.jar",
             "FONTS EXTRAS/tools/Reference.java",
             "linux/coral_xdp.c",
             "src/main.rs",

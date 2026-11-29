@@ -1,4 +1,15 @@
 use super::*;
+use crate::infra::config::Config;
+use crate::net::input::Action;
+use crate::world::arena::{Template, World};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering::Acquire;
+use crate::infra::identity::Identity;
+use crate::net::lanes;
+use crate::sim::entities::EntityArena;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::time::{Duration, Instant};
 
 // Drive the production tick with already-admitted local sessions. The TCP load
 // driver independently measures login, socket delivery and client backpressure.
@@ -19,7 +30,7 @@ fn ten_thousand_players_through_room_pipeline() {
         cell_counts: HashMap::new(),
         active_centers: Vec::new(),
         events: Default::default(),
-        distances: crate::config::WorldDistances {
+        distances: crate::infra::config::WorldDistances {
             simulation_distance: 1,
             horizon_view_distance: 1,
         },

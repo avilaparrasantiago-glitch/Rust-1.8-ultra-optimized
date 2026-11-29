@@ -1,64 +1,94 @@
 # SyRust
 
-SyRust is a next-generation, ultra-high-performance **Minecraft 1.8.8 / 1.8.9 (Protocol 47)** server engine and distributed network core written in **Rust**.
+**SyRust** is an independent, high-performance Minecraft Java 1.8.8 / 1.8.9 (Protocol 47) server engine and distributed network architecture written from scratch in Rust.
 
-Built from the ground up to eliminate JVM garbage collection pauses, lock contention, and disk I/O bottlenecks—delivering deterministic **20.0 TPS (50ms tick budget)** and extreme hardware density capable of scaling from single competitive arenas to planetary-scale networks (**200,000 – 1,000,000+ CCU**).
-
----
-
-## 🚀 Key Architectural Highlights
-
-* **Thread-per-Core & Linux `io_uring`:** Replaces legacy `epoll` syscall overhead with shared kernel/user ring buffers and CPU-pinned worker threads communicating via lock-free SPSC/MPMC channels (`crossbeam` / `flume`).
-* **Data-Oriented ECS Engine:** Cache-aligned contiguous memory layout (`Vec`-backed generational arenas) maximizing L1/L2 CPU cache locality for zero-stall physics and entity ticks.
-* **Kernel-Level Anti-DDoS (`eBPF` / `XDP`):** Drops SYN floods, malformed Protocol 47 handshakes, and ping-bot floods directly at the NIC driver layer before packets reach user-space sockets.
-* **Protocol 47 Wire-Compatible Optimizations:**
-  * **Tick-Window Packet Batching:** Coalesces outgoing frames per tick and compresses them with native C/Zig **`libdeflate`** FFI (~3x faster than standard Zlib, saving 25–40% bandwidth).
-  * **Zero-Copy Shared Broadcasting (`bytes::Bytes`):** Serializes and compresses chunk/broadcast payloads once in RAM and fans out reference-counted pointers across sockets.
-  * **Frustum/Occlusion Culling & Adaptive Tick Rates:** Suppresses occluded entity updates and scales distant entity broadcast frequency (20 Hz close-range PvP / 5–10 Hz far-range).
-* **Dual World Persistence (`< 2ms` RAM Arenas + Anvil `.mca`):**
-  * **Ephemeral Format (`.zst`):** Read-only flat-binary paletted worlds compressed with Zstandard—loads entire minigame maps directly into RAM in **< 2ms** with zero disk writes.
-  * **Anvil Persistence:** Memory-mapped (`memmap2`) concurrent `.mca` region storage for persistent worlds.
-* **Hot-Reloadable Game Logic (`Luau` / `WebAssembly`):** Sandboxed scripting runtime allowing instant 0ms hot-reloading of minigames (CTW, SkyWars, BedWars), kits, and knockback profiles without recompiling or restarting nodes.
-* **Cloud-Native Distributed Mesh:** Built-in connectors for **NATS / DragonflyDB (Redis)** pub/sub, **ScyllaDB / SQLx** non-blocking persistence, and stateless edge proxy IP/UUID cryptographic forwarding.
+Designed for deterministic **20.0 TPS** (50 ms tick budget) execution, **zero-allocation hot paths**, and **bit-exact 1.8.9 Vanilla parity**, SyRust unifies isolated minigame micro-rooms and high-density persistent worlds under a single adaptive, data-oriented engine.
 
 ---
 
-## 📊 Performance Targets vs. Traditional JVM Servers
+## Core Architectural Pillars
 
-| Metric | Traditional JVM (Spigot/Paper) | **Rust 1.8 Ultra Optimized** | Improvement |
-| :--- | :--- | :--- | :--- |
-| **RAM per Active Player** | ~15 – 30 MB | **~1.5 – 3.0 MB** | **~85–90% less RAM** |
-| **Player Density / CPU Core** | ~100 – 150 players | **1,500 – 2,500+ players** | **15x – 20x higher** |
-| **Arena World Load Time** | 5 – 15 seconds | **< 2 milliseconds** | **~5,000x faster** |
-| **GC / Memory Stalls** | Periodic *Stop-the-World* pauses | **0 ms (Deterministic)** | **Zero server-side lag** |
-| **Game Logic Updates** | Server restart required | **Instant Hot-Reload (Luau/WASM)** | **Zero downtime** |
-
----
-
-## 🛠️ Tech Stack
-
-* **Core Engine:** Rust (2021/2024 Edition), `tokio`, `tokio-uring` / `glommio`, `bytes`, `crossbeam`, `rayon`
-* **Native FFI & Kernel:** `libdeflater` (C/Zig Zlib), `zstd`, `memmap2`, `eBPF / XDP` (C)
-* **Scripting Runtime:** `mlua` (Roblox Luau VM) / `wasmtime` (WebAssembly)
-* **Distributed Infrastructure:** `NATS`, `DragonflyDB` / `Redis`, `ScyllaDB` / `MariaDB`, `Docker` / `Agones`
+- **Bit-Exact Vanilla 1.8.8 / 1.8.9 Parity:** Independent Rust implementation of the 2D `GenLayer` biome pipeline, 3D terrain density interpolation, caves/ravines, Nether and End dimensions, and deterministic structure placement (strongholds, mineshafts, temples, witch huts, ocean monuments, villages, and Nether fortresses) verified against official server fixtures.
+- **Zero-Allocation 20 TPS Simulation Loop:** Built around contiguous generational arenas, pre-allocated ring buffers, `BytesMut` pooling, and lock-free bounded SPSC channels (`crossbeam`) to prevent heap allocations and lock contention on critical tick and network paths.
+- **Thread-per-Core & Linux `io_uring` Transport:** Explicit CPU core pinning (`core_affinity`), tick-window packet coalescing (up to 192 packets per flush), dynamic compression thresholds, zero-copy shared packet broadcasting (`Arc<Bytes>`), and native `libdeflate` compression offloaded to `rayon` worker pools.
+- **Adaptive 7-Tier Elastic Room Execution:** A single `Room` model that scales dynamically across CPU cores, spatial partition cell sizes, visible entity caps, and network update cadences depending on live player density—ranging from 100% Vanilla micro-rooms to large-scale event worlds.
+- **Sandboxed Luau Scripting:** Embedded `mlua` sandbox with strict memory and execution budgets and hot-reloading support for custom minigame rules, kits, and event handlers without recompiling the server binary.
+- **Distributed Infrastructure Ready:** Native support for signed `Coral47/1` HMAC forwarding, Anvil `.mca` region persistence via `memmap2`, read-only `zstd`-compressed paletted arena templates, `sqlx` profile leasing with disk spooling, NATS/Redis state mesh, and kernel-level eBPF/XDP SYN flood filtering.
 
 ---
 
-## 📦 Building from Source
+## Implementation Status
+
+Current development progress tracked against [ROADMAP.md](ROADMAP.md) and [checklist.md](checklist.md):
+
+| Subsystem | Status | Current Implementation Scope |
+| :--- | :---: | :--- |
+| **Memory Core & ECS (`T1.1–T1.4`)** | Complete | Generational non-player entity arena, zero-copy entity packet broadcasting, block-break item drops, and experience orbs. |
+| **Protocol 47 & Visibility (`T2.1–T2.3`)** | Complete | Fast paletted column serialization (`0x21`), contiguous `MapChunkBulk` (`0x26`), frustum + voxel occlusion culling, and distance-adaptive update rates. |
+| **World Generation (`T2.4a–e`)** | Complete | Overworld `GenLayer` biomes, 3D relief, carvers, structures, Nether (`ChunkProviderHell`), End (`ChunkProviderEnd`), and async chunk delivery. |
+| **Population & Far Horizon (`T2.4b-1b`, `T2.4f`)** | In Progress | Lock-free 2-wave `rayon` population pipeline optimization and decoupled far-horizon streaming (up to 64 chunks). |
+| **Per-Core Dispatch (`T3.1–T3.2`)** | Complete | Core-pinned I/O threads, bounded SPSC queues per connection, and `BytesMut` buffer pooling. |
+| **Elastic Room Pipeline (`T3.3`)** | Next Up | 4-stage deterministic tick pipeline (`Ingress -> Core -> Game -> Egress`) and 7-tier progressive room scaling with 10% hysteresis. |
+| **Gameplay & Vanilla Mechanics (`T4.1–T4.8`)** | Planned | Anvil/Enchanting windows, component-driven Redstone, mob AI/pathfinding, exact AABB physics, weather, and dimension portals. |
+| **Commands & Scripting (`T5.1–T5.5`)** | Planned | Granular permission levels (`0–4`), all 58 canonical 1.8.9 dedicated commands, `@a/@p/@r/@e` selectors, Luau world R/W API, and AOT plugin support. |
+| **Distributed Edge & Control Plane (`T6.1–T6.4`)** | Planned | gRPC orchestrator control plane, ScyllaDB write-behind profiles, eBPF/XDP deployment tooling, and Rust Edge Proxy with BVH spatial multicasting. |
+
+---
+
+## Repository Structure
+
+```text
+.
+├── src/                  # Core Rust server engine (net, world, sim, commands, scripting, infra)
+├── tests/                # Rust integration and Vanilla 1.8.9 parity test suites
+├── benches/              # Criterion microbenchmarks
+├── linux/                # eBPF/XDP packet filtering programs (coral_xdp.c)
+├── FONTS EXTRAS/         # Decompiled 1.8.9 reference sources, parity vectors, and TCP test scripts
+├── ARCHITECTURE.md       # Full system architecture and non-negotiable engineering targets
+├── ROADMAP.md            # Active development roadmap and task dependencies
+├── checklist.md          # Synchronized task completion checklist
+├── TECHNICAL_NOTES.md    # 1.8.9 reverse-engineering class maps and parity specifications
+└── AGENTS.md             # Repository engineering rules and workflow standards
+```
+
+---
+
+## Building and Running
 
 ### Prerequisites
-* **Rust** (latest stable or nightly toolchain via `rustup`)
-* **Linux Kernel 5.10+** (recommended for `io_uring` and `eBPF/XDP` features)
-* `clang`, `llvm`, and `cmake` (for native `libdeflate` and eBPF compilation)
+- **Rust toolchain** (edition 2021+)
+- **Linux** (recommended for native `io_uring` and eBPF/XDP support; builds and runs on Windows/macOS for local development)
+- [`cargo-nextest`](https://nexte.st/) (for workspace test execution)
 
-### Compile Release Binary
+### Build & Run
 ```bash
-git clone [https://github.com/avilaparrasantiago-glitch/Rust-1.8-Ultra-optimized.git](https://github.com/avilaparrasantiago-glitch/Rust-1.8-Ultra-optimized.git)
-cd Rust-1.8-Ultra-optimized
-cargo build --release
+# Check workspace compilation
+cargo check --workspace --locked
 
-## Normal Overworld terrain
+# Run the server binary
+cargo run --release --bin syrust
+```
 
-New configurations use the built-in seeded terrain generator. To select it in an existing JSON configuration, set `"terrain": "normal"` and omit `arena_file`. Existing configurations that omit `terrain` retain the flat template. An explicit arena file takes priority. The generator reads the seed from `data_dir/seed` and builds a square around spawn with a radius of `view_distance + 1` chunks at startup. New Overworlds use Java Edition 1.8 DEFAULT biome layers, density, surfaces, caves and ravines. Legacy persistent regions retain their original SyRust terrain and edits. Beyond the initial area, each normal world generates and serializes requested chunks on a background worker. The per-world queue holds up to 32 requests. In persistent worlds, saves write the initial area to Anvil and store sparse block changes outside that area in `region/generated.edits`. Keep the complete data directory, including its seed, when moving a world.
+### Verification & Quality Gates
+All changes must pass strict linting, unit/integration tests, and TCP protocol verification before merging:
 
-Use the optional `dimensions` map with normal terrain to assign generated dimensions to rooms. For example, `"worlds": ["lobby", "hell", "end"], "dimensions": {"hell": "nether", "end": "end"}` enables transfers with `/world tp hell` and `/world tp end`. Structure pieces and biome decoration remain in progress.
+```bash
+# Zero-warning Clippy lint check
+cargo clippy --workspace -- -D warnings
+
+# Run Rust unit and parity test suites
+cargo nextest run --workspace --locked
+
+# Run Protocol 47 TCP integration tests
+python "FONTS EXTRAS/tests/protocol47.py"
+```
+
+---
+
+## Documentation & Contribution Rules
+
+This repository follows strict engineering conventions defined in [AGENTS.md](AGENTS.md):
+1. **No External Copyleft Code:** All engine code is written from scratch in original Rust. Reference materials and official 1.8.9 fixtures remain isolated in `FONTS EXTRAS/`.
+2. **Domain-Driven Organization:** Keep modules modular and separated by domain (`net`, `world`, `sim`, `commands`, `scripting`, `infra`), avoiding monolithic files.
+3. **Hot-Path Discipline:** Never use `.unwrap()` or `.expect()` in network or tick paths, and ensure zero heap allocations inside the 20 TPS simulation loop after warm-up.
+4. **English Documentation:** All code, commits, architectural docs, and benchmark logs must be written in English.

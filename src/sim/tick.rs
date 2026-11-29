@@ -1,4 +1,9 @@
+use bytes::BufMut;
 use super::*;
+use crossbeam_channel::{Receiver, TryRecvError};
+use crate::net::Packet;
+use std::sync::atomic::Ordering::{Acquire, Release};
+use std::time::Instant;
 
 impl Room {
     pub(super) fn run(&mut self, rx: &Receiver<(Box<Player>, bool)>) {
@@ -79,8 +84,8 @@ impl Room {
                 .into_iter()
                 .all(|pos| self.world.contains(pos))
         {
-            let dragon = crate::entities::Entity {
-                kind: crate::entities::EntityKind::Mob { kind: 63 },
+            let dragon = crate::sim::entities::Entity {
+                kind: crate::sim::entities::EntityKind::Mob { kind: 63 },
                 position: [0., 128., 0.],
                 velocity: [0.; 3],
                 age: 0,
@@ -158,12 +163,12 @@ impl Room {
         }
         let active = |pos| !bounded || centers.iter().any(|&c| horizon::in_range(pos, c, radius));
         let tier = self.tier;
-        let tick_entity = |entity: &crate::entities::Entity| {
+        let tick_entity = |entity: &crate::sim::entities::Entity| {
             (tier.0 < 5
                 || matches!(
                     entity.kind,
-                    crate::entities::EntityKind::Arrow
-                        | crate::entities::EntityKind::EnderEye { .. }
+                    crate::sim::entities::EntityKind::Arrow
+                        | crate::sim::entities::EntityKind::EnderEye { .. }
                 ))
                 && active(entity.column())
         };

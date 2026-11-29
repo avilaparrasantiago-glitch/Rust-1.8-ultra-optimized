@@ -1,0 +1,2 @@
+base affinity {}
+base 21.82 s 434 ticks coral_tick_seconds_bucket{le="0.01"} overruns 0 overflow 0 workers [4, 3, 3, 3] world allocations unmeasured

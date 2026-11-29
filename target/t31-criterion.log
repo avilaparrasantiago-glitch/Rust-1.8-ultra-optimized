@@ -1,0 +1,8 @@
+Gnuplot not found, using plotters backend
+Benchmarking T3.1/48 actions and replies
+Benchmarking T3.1/48 actions and replies: Warming up for 1.0000 s
+Benchmarking T3.1/48 actions and replies: Collecting 30 samples in estimated 3.0008 s (1.0M iterations)
+Benchmarking T3.1/48 actions and replies: Analyzing
+T3.1/48 actions and replies
+                        time:   [2.8677 µs 2.9405 µs 3.0273 µs]
+

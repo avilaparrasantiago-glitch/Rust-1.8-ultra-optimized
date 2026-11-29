@@ -1,0 +1,4 @@
+T3.2 affinity {}
+T3.2 16.87 s 337 ticks coral_tick_seconds_bucket{le="0.0025"} overruns 0 overflow 0 workers [4, 3, 3, 3] world allocations unmeasured
+alloc affinity {}
+alloc 19.19 s 384 ticks coral_tick_seconds_bucket{le="0.01"} overruns 0 overflow 0 workers [4, 3, 3, 3] world allocations 15208

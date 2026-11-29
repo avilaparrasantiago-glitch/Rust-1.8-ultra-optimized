@@ -1,0 +1,8 @@
+    Blocking waiting for file lock on build directory
+   Compiling syrust-engine v0.1.0 (C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 06s
+────────────
+ Nextest run ID 980f1bae-fc6f-4241-ace5-b1bcc91393b7 with nextest profile: default
+    Starting 105 tests across 6 binaries (3 tests skipped)
+────────────
+     Summary [ 109.955s] 105 tests run: 105 passed (1 slow), 3 skipped

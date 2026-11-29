@@ -1,0 +1,13 @@
+.....F...........
+======================================================================
+FAIL: test_explore_edit_and_reopen (__main__.PlayTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized\FONTS EXTRAS\tests\protocol47.py", line 475, in test_explore_edit_and_reopen
+    self.assertLess(time.monotonic(), deadline)
+AssertionError: 505258.375 not less than 505258.359
+
+----------------------------------------------------------------------
+Ran 17 tests in 104.965s
+
+FAILED (failures=1)

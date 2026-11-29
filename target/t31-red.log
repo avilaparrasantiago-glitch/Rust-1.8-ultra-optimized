@@ -1,0 +1,36 @@
+   Compiling syrust-engine v0.1.0 (C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized)
+warning: unused import: `super::*`
+    --> src\engine.rs:1644:9
+     |
+1644 |     use super::*;
+     |         ^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0425]: cannot find function `room_core` in this scope
+    --> src\engine.rs:1648:20
+     |
+1648 |         assert_eq!(room_core(&cores, 0).id, 5);
+     |                    ^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find function `room_core` in this scope
+    --> src\engine.rs:1649:20
+     |
+1649 |         assert_eq!(room_core(&cores, 1).id, 9);
+     |                    ^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find function `room_core` in this scope
+    --> src\engine.rs:1650:20
+     |
+1650 |         assert_eq!(room_core(&cores, 2).id, 5);
+     |                    ^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find function `room_core` in this scope
+    --> src\engine.rs:1651:20
+     |
+1651 |         assert_eq!(room_core(&cores[..1], 2).id, 2);
+     |                    ^^^^^^^^^ not found in this scope
+
+For more information about this error, try `rustc --explain E0425`.
+warning: `syrust-engine` (lib test) generated 1 warning
+error: could not compile `syrust-engine` (lib test) due to 4 previous errors; 1 warning emitted

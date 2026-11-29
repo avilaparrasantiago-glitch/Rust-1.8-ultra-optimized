@@ -1,0 +1,26 @@
+/target/
+/data/
+*.log
+__pycache__/
+
+# Artefactos locales y lenguajes ajenos al motor
+/.codex/config.toml
+*.java
+*.class
+*.jar
+*.war
+*.ear
+*.gradle
+*.gradle.kts
+*.kt
+*.kts
+*.scala
+*.groovy
+*.py
+*.pyc
+
+# Referencias versionadas, separadas del motor y de los datos de ejecución
+!/FONTS EXTRAS/**
+/FONTS EXTRAS/**/*.log
+/FONTS EXTRAS/**/__pycache__/
+/FONTS EXTRAS/**/*.pyc

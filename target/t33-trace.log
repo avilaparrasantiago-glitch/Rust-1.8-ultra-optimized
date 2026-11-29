@@ -1,0 +1,5 @@
+Error: could not find dtrace and could not profile using blondie: NotAnAdmin
+Traceback (most recent call last):
+  File "C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized\target\t33-trace.py", line 17, in <module>
+    if proc.poll() is not None:raise RuntimeError(proc.returncode)
+RuntimeError: 1

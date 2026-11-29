@@ -1,7 +1,0 @@
-   Compiling syrust-engine v0.1.0 (C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 56s
-────────────
- Nextest run ID 3bf11567-d0a3-47dc-b962-04dca7ec6fb0 with nextest profile: default
-    Starting 104 tests across 6 binaries (3 tests skipped)
-────────────
-     Summary [  85.304s] 104 tests run: 104 passed (1 slow), 3 skipped

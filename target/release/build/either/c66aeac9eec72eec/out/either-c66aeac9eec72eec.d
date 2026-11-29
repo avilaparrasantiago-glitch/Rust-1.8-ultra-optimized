@@ -1,0 +1,11 @@
+C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized\target\release\build\either/c66aeac9eec72eec\out\either-c66aeac9eec72eec.d: C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\lib.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged_optional.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\iterator.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\into_either.rs
+
+C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized\target\release\build\either/c66aeac9eec72eec\out\libeither-c66aeac9eec72eec.rlib: C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\lib.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged_optional.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\iterator.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\into_either.rs
+
+C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized\target\release\build\either/c66aeac9eec72eec\out\libeither-c66aeac9eec72eec.rmeta: C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\lib.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged_optional.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\iterator.rs C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\into_either.rs
+
+C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\lib.rs:
+C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged.rs:
+C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\serde_untagged_optional.rs:
+C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\iterator.rs:
+C:\rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\either-1.19.0\src\into_either.rs:

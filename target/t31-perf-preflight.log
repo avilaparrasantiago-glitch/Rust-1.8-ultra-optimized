@@ -1,4 +1,0 @@
-main thread affinity mask: 0xf
-base 79 coral_tick_seconds_bucket{le="0.02"} overruns 0 overflow 0 wire bytes 1264
-main thread affinity mask: 0x1
-T3.1 86 coral_tick_seconds_bucket{le="0.01"} overruns 0 overflow 0 wire bytes 1264

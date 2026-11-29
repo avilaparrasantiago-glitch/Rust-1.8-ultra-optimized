@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["async_nats","bincode","bytes","core_affinity","crossbeam_channel","fastnbt","flate2","futures_util","hmac","libdeflater","md5","memmap2","mlua","percent_encoding","rayon","redis","serde","sha2","sqlx","tempfile","uuid","zstd"]}

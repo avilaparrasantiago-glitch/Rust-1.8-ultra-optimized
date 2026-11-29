@@ -157,6 +157,89 @@ def server(*, started=None, **overrides):
 
 
 class PlayTests(unittest.TestCase):
+    def test_connections_rotate_across_io_workers(self):
+        with server() as (port, metrics):
+            def counts():
+                with urllib.request.urlopen(f"http://127.0.0.1:{metrics}/metrics") as r:
+                    return [int(line.split()[-1]) for line in r.read().decode().splitlines()
+                            if line.startswith("coral_io_connections_total{")]
+
+            before = counts()
+            self.assertTrue(before, "expected one counter per pinned I/O worker")
+            # Two complete rotations, even when the process is restricted to one CPU.
+            for _ in range(2 * len(before)):
+                client = Client(port, 1)
+                try:
+                    client.send(0)
+                    client.until(0)
+                    token = struct.pack(">q", 123456)
+                    client.send(1, token)
+                    self.assertEqual(client.until(1), token)
+                finally:
+                    client.s.close()
+            after = counts()
+            # server() also opens one readiness probe before yielding the port.
+            self.assertEqual(sum(after), 2 * len(before) + 1)
+            self.assertLessEqual(max(after) - min(after), 1)
+
+    def test_duplicate_login_across_io_workers(self):
+        with server() as (port, _):
+            first = self.client(port)
+            first.login("Alice")
+            second = self.client(port)
+            second.send(0, string("Alice"))
+            self.assertIn(b"Already connected", second.until(0))
+            first.chat("/list")
+            first.until(2)
+
+    def test_personal_spectator_flight(self):
+        uid = uuid.UUID(bytes=hashlib.md5(b"OfflinePlayer:Alice").digest(), version=3)
+        with server(spectator_flight_multipliers={str(uid): 5}) as (port, _):
+            for name, expected in [("Alice", (7, 0.25)), ("Bob", (0, 0.05))]:
+                client = self.client(port)
+                client.login(name)
+                flags, speed, _ = struct.unpack(">Bff", client.until(0x39))
+                self.assertEqual(flags, expected[0])
+                self.assertAlmostEqual(speed, expected[1])
+
+    def test_read_only_horizon_at_1024_blocks(self):
+        # A sparse arena puts a real column at the visual limit and another
+        # just outside. Use a raw Zstandard block for a self-contained fixture.
+        positions = [(0, 0), (63, 0), (64, 0), (65, 0)]
+        payload = bytearray(b"CORAL47\x01" + struct.pack(">I", len(positions)))
+        for x, z in positions:
+            payload += struct.pack(">iiBBHHB", x, z, 1, 0, 1, 16, 0)
+            payload += bytes([1]) * 256 + bytes(4)
+        frame = (bytes.fromhex("28b52ffda0") + struct.pack("<I", len(payload))
+                 + (len(payload) * 8 + 1).to_bytes(3, "little") + payload)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "horizon.car")
+            path.write_bytes(frame)
+            with server(arena_file=str(path), worlds=["lobby"], world_distances={
+                    "lobby": {"simulation_distance": 8, "horizon_view_distance": 64}
+            }) as (port, _):
+                client = self.client(port)
+                client.login("Alice")
+                client.confirm_pos()
+                seen = set()
+                until = time.monotonic() + 10
+                while not {(63, 0), (64, 0)} <= seen:
+                    self.assertLess(time.monotonic(), until)
+                    kind, body = client.read()
+                    if kind == 0:
+                        client.send(0, body)
+                    elif kind == 0x21:
+                        seen.add(struct.unpack_from(">ii", body))
+                    elif kind == 0x26:
+                        count, offset = number(body, 1)
+                        seen.update(struct.unpack_from(">ii", body, offset + 10 * i)
+                                    for i in range(count))
+                self.assertNotIn((65, 0), seen)
+                client.chat("/tp Alice 1040.5 32 0.5")
+                client.confirm_pos()
+                client.until(0x21, lambda p: struct.unpack_from(">ii", p) == (0, 0)
+                             and p[9:11] == bytes(2))
+
     def test_eye_of_ender_launch(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "seed").write_text("12345")
@@ -165,7 +248,13 @@ class PlayTests(unittest.TestCase):
                 c.login("Alice")
                 c.confirm_pos()
                 c.chat("/give Alice 381 1")
-                c.until(0x2f, lambda b: len(b) >= 8 and struct.unpack_from(">h", b, 3)[0] == 381)
+                update = c.until(0x2f, lambda b: len(b) >= 8 and struct.unpack_from(">h", b, 3)[0] == 381)
+                slot = struct.unpack_from(">h", update, 1)[0]
+                # /give can put the eye in the main inventory. Equip it before use.
+                if slot != 36:
+                    for sequence, clicked in enumerate((slot, 36), 1):
+                        c.send(0x0e, struct.pack(">BhBhBh", 0, clicked, 0, sequence, 0, -1))
+                    c.until(0x2f, lambda b: b[1:5] == struct.pack(">hh", 36, 381))
                 c.send(0x08, bytes([255]) * 9 + struct.pack(">hbh", 381, 1, 0) + bytes(4))
                 spawn = c.until(0x0e, lambda b: b[number(b)[1]] == 72)
                 entity, offset = number(spawn)
@@ -311,7 +400,7 @@ class PlayTests(unittest.TestCase):
         bulk = a.until(0x26)
         cx, cz, mask = struct.unpack_from(">iiH", bulk, 2)
         self.assertEqual(hashlib.sha256(bulk).hexdigest(),
-                         "21088036155a9c0234758d596046a4e9285f6e8a9158b5a1b25e37785cdddb51")
+                         "eebadf890b8fdca729c903b57a8042ac5c9fcca57abc18cd8c7033cdb92f3366")
         self.assertEqual((cx, cz), (-16, 8))
         self.assertTrue(mask & (1 << (int(y - 1) >> 4)))
         blocks = 22  # sky flag, count, then two column headers
@@ -328,7 +417,7 @@ class PlayTests(unittest.TestCase):
                 offset += 8192
         self.assertEqual(offset - blocks, states_bytes)
         self.assertEqual(hashlib.sha256(states).hexdigest(),
-                         "276bc597ae102e564fe22739933f427b956148b1656b6edd4b9c61a7c5abcbaf")
+                         "cb5d1ddd5fca4f2bb1c470b576244c4ed89ef4080a206124bf23407d2bb85853")
         self.assertEqual(struct.unpack_from("<H", bulk, blocks)[0], 7 << 4)
 
         single = a.until(0x21)
@@ -341,7 +430,7 @@ class PlayTests(unittest.TestCase):
         a.confirm_pos()
         column = a.until(0x21, lambda p: struct.unpack_from(">ii", p) == (-7, 0) and any(p[9:11]))
         self.assertEqual(hashlib.sha256(column).hexdigest(),
-                         "62a8f15e12310e513f92ed8e2d0aa394e0b7abc529760501f5232ba1d556280a")
+                         "1770d7157e2976fb39a1f17d7d4f726bdacac560231e8244e93c71ae0b3287c3")
 
     def test_explore_edit_and_reopen(self):
         with tempfile.TemporaryDirectory() as world_dir:

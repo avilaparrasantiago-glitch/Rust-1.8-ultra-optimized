@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
-use syrust_engine::overworld::Carver;
-use syrust_engine::overworld::Overworld;
+use syrust_engine::world::overworld::Carver;
+use syrust_engine::world::overworld::Overworld;
 
 #[test]
 fn official_spawn_search() {
@@ -24,7 +24,7 @@ fn official_stronghold_starts() {
 fn official_biome_surfaces() {
     let g = Overworld::new(12345);
     let mut differences = Vec::new();
-    for line in include_str!("fixtures/overworld-12345.txt")
+    for line in include_str!("../FONTS EXTRAS/vectors/T2.4a/overworld-12345.txt")
         .lines()
         .filter(|s| !s.starts_with('#'))
     {
@@ -92,7 +92,7 @@ fn official_carved_primers() {
         assert_eq!(hash(&blocks), after_ravines, "ravines {x}");
     }
 }
-use syrust_engine::overworld::{Dimension, DimensionTerrain};
+use syrust_engine::world::{Dimension, DimensionTerrain};
 
 #[test]
 fn official_dimension_primers() {

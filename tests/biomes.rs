@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use syrust_engine::overworld::Biomes;
+use syrust_engine::world::overworld::Biomes;
 
 #[test]
 fn both_scales_with_signed_and_high_bit_seeds() {

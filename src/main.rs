@@ -1,11 +1,4 @@
-use syrust_engine::{
-    arena::Template,
-    config::{Config, Terrain, persistent_seed},
-    engine::Manager,
-    identity::Forwarding,
-    network,
-    wire::invalid,
-};
+use syrust_engine::{ world::arena::Template, infra::config::{Config, Terrain, persistent_seed}, sim::Manager, infra::identity::Forwarding, net, net::wire::invalid };
 use std::{io, path::Path};
 
 fn main() -> io::Result<()> {
@@ -17,11 +10,11 @@ fn main() -> io::Result<()> {
     }
     if let [action, src, dst] = args.as_slice() {
         if action == "region-import" {
-            return syrust_engine::anvil::import(Path::new(src))?.save(Path::new(dst));
+            return syrust_engine::world::anvil::import(Path::new(src))?.save(Path::new(dst));
         }
         if action == "region-export" {
             std::fs::create_dir(dst)?;
-            return syrust_engine::anvil::export(
+            return syrust_engine::world::anvil::export(
                 Path::new(dst),
                 &Template::load(Path::new(src))?,
                 &Default::default(),
@@ -68,14 +61,14 @@ fn main() -> io::Result<()> {
             .as_ref()
             .map(|k| std::env::var(k).map_err(|_| invalid("missing database URL")))
             .transpose()?;
-        let profiles = syrust_engine::profiles::Profiles::open(
+        let profiles = syrust_engine::infra::profiles::Profiles::open(
             &manager.cfg.data_dir,
             url,
             manager.cfg.max_players,
         )
         .await?;
-        syrust_engine::mesh::start(manager.clone()).await?;
-        let result = tokio::select! {r=network::serve(manager.clone(),profiles.clone(),secret)=>r,r=tokio::signal::ctrl_c()=>r};
+        syrust_engine::infra::mesh::start(manager.clone()).await?;
+        let result = tokio::select! {r=net::serve(manager.clone(),profiles.clone(),secret)=>r,r=tokio::signal::ctrl_c()=>r};
         manager.shutdown();
         profiles.close().await?;
         result

@@ -1,275 +1,83 @@
-# ROADMAP — SyRust
+﻿# ROADMAP — SyRust
 
-SyRust es un proyecto propio. Usar exclusivamente las fuentes de Minecraft que el usuario aportó en los dos textos de referencia. El repositorio externo Coral queda excluido como fuente de código, diseño y documentación. Implementar en Rust y verificar el comportamiento con los servidores oficiales indicados.
+**SyRust** is a high-performance server engine and distributed network ecosystem for Minecraft Java 1.8.8 / 1.8.9 (Protocol 47) written from scratch in Rust.
 
-Documento vivo. Registra el estado comprobado por área (con evidencia archivo:línea) y las tareas atómicas pendientes, ordenadas por dependencias. Se actualiza al cerrar cada bloque con lo que cambió, la evidencia y el siguiente bloque.
-
-Consulta [checklist.md](checklist.md) para ver las tareas por fase y los criterios de cierre. Al añadir, cerrar o reabrir un punto, actualiza su casilla en el mismo commit que este roadmap. Deja abiertos los puntos parciales o pendientes de verificación. Publica ambos archivos juntos en GitHub.
-
-Reglas de bloque (AGENTS.md): una tarea atómica por iteración, TDD, sin `.unwrap()`/`.expect()` en rutas de red/tick, cero alloc en heap en el loop de 20 TPS, `cargo check` + `clippy -D warnings` + `nextest` obligatorios antes de cerrar, commit por bloque.
+* **Architecture & References:** See [ARCHITECTURE.md](ARCHITECTURE.md) and [TECHNICAL_NOTES.md](TECHNICAL_NOTES.md).
+* **Verification History & Benchmarks:** See [CHANGELOG_AND_BENCHMARKS.md](CHANGELOG_AND_BENCHMARKS.md).
+* **Synchronization:** Whenever a task is closed or modified, update [checklist.md](checklist.md) in the same commit.
 
 ---
 
-## Estado comprobado (2026-11-20)
+## Next Active Block
 
-Estado contrastado con los puntos de entrada del código. Las referencias describen qué está implementado. Los objetivos de rendimiento y la compatibilidad con clientes requieren pruebas y mediciones propias.
-
-### 1. Runtime y transporte — PARCIAL
-
-| Aspecto | Estado | Evidencia |
-|---|---|---|
-| io_uring en Linux | CUBIERTO | main.rs:79-82, network.rs:28-29, `Socket::read/write` network.rs:33-69 |
-| Batching de 50 ms, hasta 192 paquetes y compresión con rayon/libdeflate | CUBIERTO | network.rs:82-113, 390-423 agrupa frames del Protocolo 47 para una escritura y comprime cada frame por separado. Ahorro de ancho de banda sin medir. |
-| Umbral de compresión 256/512 | CUBIERTO | network.rs:295-301, wire.rs:164-196 fija el umbral en el login según la carga. |
-| Zero-copy broadcast `Packet(Arc<Shared>)` + `OnceLock<Bytes>` | CUBIERTO | wire.rs:199-233 |
-| Loop de tick 50 ms | CUBIERTO | engine.rs:375-492 |
-| Cero asignaciones en el tick | PARCIAL | engine.rs, `Room::visibility`, reconstruye colecciones por jugador. También se crean paquetes durante el tick. Falta medir el loop completo bajo carga. |
-| Frecuencia adaptativa y oclusión | PARCIAL | engine.rs, `Room::visibility`, usa distancia y línea de visión para jugadores. T2.3 extiende los filtros de orientación y oclusión a jugadores y entidades no jugador. Falta medir el ahorro de ancho de banda con carga. |
-| Thread-per-core con pinning de I/O | FALTA | main.rs:83-91 usa `current_thread`+`LocalSet`; pinning solo en hilos de sim por mundo (engine.rs:299-303) |
-
-### 2. Protocolo 47 — PARCIAL
-
-| Aspecto | Estado | Evidencia |
-|---|---|---|
-| Salida secundaria: respawn 0x07, abilities 0x39, game_state 0x2b, sign 0x33, effect 0x28, particle 0x2a, stats 0x37, tab-complete 0x3a, set_slot 0x2f, map 0x34 | CUBIERTO | packets.rs:55-197 |
-| Entrada 0x00–0x19 | CUBIERTA | input.rs:107-289 |
-| Sanitización: VarInt ≤5 bytes, floats no finitos, coords ≤30M, límites de string, MAX_FRAME/MAX_BODY, profundidad/presupuesto NBT en slots | CUBIERTO | wire.rs:9-10, 15-31, 78-109; input.rs:45-105 |
-| Compatibilidad con todos los clientes y semántica Vanilla | PENDIENTE DE VERIFICACIÓN | tests/protocol47.py cubre transferencia, promoción de cola y forwarding mediante un cliente de prueba. |
-
-### 3. Mundo — PARCIAL
-
-| Aspecto | Estado | Evidencia |
-|---|---|---|
-| Formato plano CORAL47 + zstd con paletas | CUBIERTO | arena.rs, `Section::read`, `Template::save` y `Template::load` (límite descomprimido de 64 MiB). Objetivo de carga <2 ms sin medir. |
-| Serialización de columnas | PARCIAL | arena.rs, `Column::packet`, expande las paletas a u16 little-endian del Protocolo 47. wire.rs, `Packet::encoded`, aplica compresión a nivel de frame. |
-| Anvil .mca import/export | PARCIAL | anvil.rs, `import` y `export`, implementan lectura y escritura. memmap2 usa un snapshot anónimo y persistence.rs delega la exportación al worker; la importación se ejecuta al abrir el mundo. |
-| Manager multi-mundo con carriles, transfer Respawn, cola priorizada/cancelable (2 cols/tick, unload) | CUBIERTO | engine.rs:203-348, 415-431, 693-738 |
-| Overworld por semilla | PARCIAL | T2.4a genera DEFAULT en el arranque y durante la exploración. T2.4b incluye cuevas, cañones y comienzos de estructuras. Faltan piezas y población. |
-| Nether y End | PARCIAL | Los proveedores se seleccionan por sala en `config.dimensions`. Join, Respawn y el formato de luz siguen la dimensión. El End pasa la comparación de la isla decorada. Quedan la población y el NBT de estructuras del Nether. |
-| Overlay de ediciones `Arc<Edits>` | CUBIERTO | arena.rs:283-307 |
-
-### 4. Gameplay — PARCIAL
-
-| Aspecto | Estado | Evidencia |
-|---|---|---|
-| Combate y daño ambiental 1.8 | PARCIAL | engine.rs, `attack`, `harm` y `advance` cubren LOS, críticos, knockback, invulnerabilidad, caída, vacío y regeneración. Falta contrastar la paridad de PvP y completar las fuentes de daño ambiental. |
-| Inventario de 45 slots | PARCIAL | inventory.rs, `Inventory::click`, admite modos 0/1/2 y 5, incluidas teclas numéricas. Falta doble clic para recoger. |
-| Ventanas de mesa y horno | PARCIAL | engine/windows.rs tiene mesa y horno. Quedan anvil, enchant y dispenser, además de teclas numéricas y doble clic en contenedores. |
-| Crafting 9 recetas + furnace | PARCIAL | crafting.rs:164-220. Quedan enchant, anvil y brewing. |
-| Redstone | PARCIAL | redstone.rs, `Circuit::step` y `output`, cubren polvo, repetidores, puertas, trampillas, pistones y fuentes de señal básicas con un presupuesto de 512 actualizaciones por tick. Quedan comparadores, tolvas, dispensadores, soltadores y encendido de TNT. |
-| Física de objetos y clima | PARCIAL | `EntityArena::tick` suma velocidad a posición e incrementa edad. `collect_drops` comprueba recogida después de diez ticks. `Room::run` ordena las fases actuales y `Room::weather` guarda un booleano. Las trazas Vanilla corresponden a T4.6–T4.8. |
-| Comandos y autocompletado | PARCIAL | commands.rs, `REGISTRY`, `execute` y `complete`. Ver T5.2 y T5.3. |
-| Selectores @a/@e/@p/@r con filtros | PARCIAL | selector.rs, `Selector::resolve`, filtra jugadores, reúne resultados en un Vec y los ordena. Faltan las entidades no jugador y la resolución sin asignaciones. |
-| Entidades no jugador (ítems, orbes de XP, flechas, mobs) | PARCIAL | entities.rs aporta almacenamiento y actualización de posición y edad. engine.rs integra la arena en cada mundo. La difusión ya usa las columnas cargadas y un radio de 80 bloques. Los bloques sueltan objetos que se recogen por proximidad. Las bajas PvP producen orbes de experiencia. Los mobs quedan para T4.3. |
-| Permisos 0–4 granulares | PARCIAL | commands.rs, `allowed`, consulta niveles por UUID y nodos `coral.command.*` declarados en config.rs. Falta integración con profiles.rs. |
-
-### 5. Scripting — PARCIAL
-
-| Aspecto | Estado | Evidencia |
-|---|---|---|
-| Sandbox Luau (TABLE\|STRING\|MATH, 4 MiB, interrupt 30ms/3ms) | CUBIERTO | scripts.rs:66-90 |
-| Hot reload 500 ms | CUBIERTO | scripts.rs:158-168 |
-| Host API: 1 handler de eventos, sin RW de mundo desde Lua | PARCIAL | scripts.rs:83-127 |
-
-### 6. Distribuido — PARCIAL
-
-| Aspecto | Estado | Evidencia |
-|---|---|---|
-| Guardado periódico y bloqueo exclusivo de mundo | CUBIERTO | persistence.rs, `Store::open`, `save` y `close` usan `File::try_lock` y un hilo de exportación. |
-| sqlx AnyPool lease/claim + spool de disco | CUBIERTO | profiles.rs, `Profiles::open` y `claim`, y `writer`. La ruta SQLite local se codifica antes de construir la URL. |
-| Métricas y /health | PARCIAL | metrics.rs expone histograma del tick, bytes y aciertos de caché. Falta el contador de entidades activas. |
-| Seed persistente, rechazo de listeners públicos sin forwarding | CUBIERTO | config.rs:88-116, 59-61 |
-| Forwarding HMAC Coral47/1 + replay nonce | CUBIERTO | identity.rs:40-99 |
-| NATS chat bus + Redis heartbeat | CUBIERTO | mesh.rs:25, 49-51 |
-
-Extras verificados en el código: linux/coral_xdp.c limita SYN IPv4/IPv6 en el puerto 25565. Quedan el despliegue y las pruebas de línea (T6.3). tests/protocol47.py contiene ocho pruebas TCP. benches/transport.rs define el benchmark de Criterion.
-
-Higiene: repositorio Git activo. `git check-ignore` confirmó las exclusiones de target/, data/ y *.log. Cargo.lock incluye Criterion y sus dependencias para que las comprobaciones con `--locked` puedan resolver los benchmarks declarados en Cargo.toml.
+> **T4.1 — Anvil and Enchantment Table Windows and Transaction Validation**
+> Implement Anvil and Enchantment Table windows and transaction validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
+>
+> *Phase 2 Technical Debt Note:* Final optimizations for `T2.4b-1b` (`< 1.2 ms/col` cold generation) and sustained dense-load testing for `T2.4f` (64-chunk far horizon streaming) remain open for closure.
 
 ---
 
-## Regla de paridad con Minecraft Java 1.8.9
+## Status Summary by Area
 
-Antes de implementar o rehacer cada bloque, leer el texto correspondiente al final de este documento y estudiar las clases o funciones de las fuentes que señala. El criterio de aceptación es reproducir el comportamiento observable del servidor oficial 1.8.9 para las mismas entradas y estado inicial. Queda prohibido inventar fórmulas, constantes, estructuras, distribuciones aleatorias, órdenes de actualización o reglas aproximadas para conseguir un aspecto similar. Implementar la lógica propia de SyRust en Rust con las tecnologías previstas en ARCHITECTURE.md.
-
-| Bloque | Lectura y punto de entrada | Evidencia necesaria |
-|---|---|---|
-| T2.4a · Biomas y relieve | [Texto 1](#texto-1-generacion). GenLayer, cubiomes en MC_1_8, ruido y ChunkProviderGenerate | Comparar las dos escalas de biomas, densidad y bloques por coordenada. Empezar con el vector de la semilla 12345. |
-| T2.4b · Población y estructuras | [Texto 1](#texto-1-generacion) y apartado D del [texto 2](#texto-2-mecanicas). Talladores, populate, decoradores y piezas | Comparar bloques, metadatos y NBT tras cada fase, con los mismos vecinos y orden de carga. |
-| T2.4c–e y T4.5 · Entrega, Nether, End y portales | Ambos textos y los proveedores de dimensión del JAR citado en ellos. Seguir ChunkProviderHell, ChunkProviderEnd y BiomeEndDecorator | Comparar por dimensión regiones, luz, estructuras y entidades. Verificar por TCP terreno, destino del portal y estado tras reabrir. |
-| T1.3–4 y T4.3/4.6–8 · Entidades, física, clima y ticks | Apartados A y C del [texto 2](#texto-2-mecanicas). EntityItem, Entity, AxisAlignedBB, World y WorldServer | Reproducir las mismas condiciones y comparar posición, velocidad, recogida, precipitación y eventos en cada tick. |
-| T4.2 · Redstone | Apartado B del [texto 2](#texto-2-mecanicas). Seguir cada componente desde la notificación de vecino hasta el tick o evento de bloque | Comparar potencia, orden y tick de cada transición, incluidos circuitos girados y en bordes de chunk. |
-| T5.2 · Comandos | Apartado E del [texto 2](#texto-2-mecanicas). ServerCommandManager, PlayerSelector, JsonToNBT y clase concreta de cada comando | Comparar sintaxis, permisos, mensajes, estadísticas y efectos con el mismo emisor y estado inicial. |
-
-**Cuando los apuntes discrepen con el juego**, prevalece el servidor oficial 1.8.9 indicado en ellos. Por ejemplo, su registro dedicado contiene 58 comandos canónicos. EntityItem busca pilas cercanas al cambiar de posición entera o cada 25 ticks. Las referencias de otras versiones sirven para localizar qué investigar. Consultar las [revisiones y huellas de las fuentes](ARCHITECTURE.md#reference-material-and-scope) para reproducir el contraste.
-
-**Para cerrar un bloque**, anotar aquí la versión y revisión consultadas, clase o función, entradas, salida oficial, salida de SyRust, diferencias y medición de rendimiento. Repetir la comparación después de optimizar. Si falta una referencia o queda una diferencia sin explicar, registrar el caso concreto y dejar abierta esa parte. Verificar por separado la compatibilidad con 1.8.8.
-
-## Tareas atómicas por dependencias
-
-El desarrollo continúa en este repositorio. Los subsistemas nuevos tendrán diseño e implementación propios, conservando la compatibilidad con clientes Minecraft Java 1.8.8 y 1.8.9.
-
-Orden: núcleo de memoria/ECS y Protocolo 47 antes que comandos y orquestación. Cada tarea = un bloque AGENTS.md (TDD, check+clippy+nextest, commit).
-
-**Regla para cada implementación.** Escribir en Rust la lógica de generación, simulación, estructuras, redstone y comandos. Usar exclusivamente las tecnologías de ARCHITECTURE.md. Cada entrega debe pasar su comparación independiente de paridad y medir con la misma carga el coste antes y después. Registrar asignaciones tras el calentamiento, p99 de tick, ticks por encima de 50 ms y los recursos que consume el subsistema. Para la entrega de terreno, medir también la latencia hasta que el cliente recibe su primera columna y los bytes enviados por jugador.
-
-### Fase 0 — Higiene (prerrequisito de todo commit)
-
-- [x] **T0.1** Repositorio Git activo desde la importación inicial. .gitignore excluye target/, data/ y *.log.
-- [x] **T0.2** Corregir el arranque con SQLite local. `Profiles::open` conserva la ruta completa en una URL SQLite codificada. Nextest verificó una ruta con espacios, `#` y `%`. Las tres pruebas TCP pasaron en Windows.
-
-### Fase 1 — Núcleo de memoria/ECS
-
-- [x] **T1.1** Arena generacional de entidades no jugador. `src/entities.rs` usa un Vec denso, reutiliza slots sin reutilizar identificadores obsoletos y comparte el cálculo de columnas con la visibilidad de jugadores. `Room::run` actualiza una arena de 1.024 plazas reservadas antes del tick. `tests/entities.rs` verificó la reutilización, el movimiento entre columnas y cero asignaciones en 1.024 ciclos de inserción, tick y borrado tras el calentamiento.
-- [x] **T1.2** Broadcast de spawn/move/destroy de entidades vía el zero-copy `Packet(Arc<Shared>)` (wire.rs:199-233) respetando el grid de visibilidad.
-- [x] **T1.3** Drops de items al romper bloque + pickup por AABB (reutilizar física de engine.rs:925-973).
-- [x] **T1.4** Orbes de XP (spawn al matar, imán, recoger) sobre la misma arena.
-
-### Fase 2 — Protocolo 47: chunks y culling
-
-- [x] **T2.1** Optimizar la expansión de las paletas internas de `Section` al serializar columnas. Conservar el formato u16 little-endian de Protocolo 47 y verificar los bytes con un vector independiente. Medir la primera serialización y la lectura desde caché.
-- [x] **T2.2** MapChunkBulk: agrupar columnas contiguas en un solo paquete 0x26 con continuación bitmask.
-- [x] **T2.3** Culling de entidades: frustum + occlusion por ray-marching de voxeles para suprimir packets de entidad fuera de vista; throttle adaptativo 20 Hz <16 bloques / 5–10 Hz >48 (usando el grid engine.rs:1020-1091).
-
-- [x] **T2.4a — Biomas y relieve del Overworld DEFAULT.** Base entregada en SyRust: relieve continuo, siete biomas y spawn seco. Dividir la paridad en tres entregas verificables: (1) reproducir el generador de semillas de GenLayer y sus dos salidas, (2) reproducir `java.util.Random`, permutaciones, octavas y densidades de `ChunkProviderGenerate`, (3) reproducir superficie de cada bioma, bedrock y selección de spawn. Para (1), comparar celda a celda con `genBiomes` de cubiomes en escalas 4 y 1 y con los JAR. Para (2) y (3), comparar densidad, bloques y metadatos con una columna del servidor oficial antes de poblarla. Incluir océano profundo, ríos, costas, islas de setas, biomas mutados, bordes negativos y semillas con los mismos 48 bits bajos pero distintos bits altos.
-- [ ] **T2.4b — Tallado, población y estructuras del Overworld.** Base entregada: túneles, vetas, vegetación y ruinas propias. Portar en bloques independientes el tallado de cuevas/cañones, los comienzos y piezas de cada familia de estructuras y la decoración específica de cada bioma. Seguir `provideChunk` y `populate` por separado: semilla aleatoria y consumo por fase, orden de estructuras, lagos y mazmorras, decorador, aparición de animales, hielo y nieve. Para aldeas, minas, tres strongholds, templos, cabañas y monumentos, verificar candidato, viabilidad, inicio, piezas, cofres, spawners y entidades asociadas cuando proceda. Aceptación: cero diferencias en bloques/metadatos y NBT determinista por fase con el mismo orden de población y vecinos. Incluir piezas que crucen chunks y regiones, reapertura sin duplicación y ojos de Ender que conduzcan al stronghold esperado.
-  - T2.4b-1 (parcial). Implementada la semilla inicial de `populate`. Una prueba Rust aislada reproduce el valor pasado a `Random.setSeed` y el primer `nextInt(4)` del servidor 1.8.9 con estructuras desactivadas para cuatro pares de coordenadas, incluidos bordes negativos. Pendientes la población con vecinos, la decoración y las comparaciones de bloques, metadatos y NBT.
-- [x] **T2.4c — Entrega, persistencia y coste del terreno Vanilla.** Base entregada: trabajador por sala, 32 solicitudes pendientes, caché dinámica, edición lejana restaurada y ensayo con dos clientes. (1) Persistir dimensión, algoritmo, revisión, opciones y semilla. Un mundo SyRust antiguo sin marcador debe conservar exactamente sus columnas y `generated.edits` tras actualizar y explorar. (2) Probar deduplicación, cancelación, expulsión y resultados tardíos al alternar dimensiones y volver al mismo destino. (3) Comprobar por TCP los bytes de 0x21/0x26, la luz y la primera columna visible, para un cliente solo y para varios que comparten vista. (4) Repetir la medición de exploración con el nuevo generador y mundos activos de las tres dimensiones.
-- [x] **T2.4d — Nether.** Implementar `ChunkProviderHell`, `MapGenCavesHell` y `MapGenNetherBridge` en fases de terreno, fortaleza y población. Verificar techo/suelo, mar de lava, superficies, cuevas, cuarzo, fuego, glowstone y manantiales. Comparar regiones DIM-1 Vanilla, incluidas una en coordenadas negativas y una fortaleza que cruce columnas. Validar piezas, límites de spawn, cofres y generadores de blazes tras reabrir.
-
-  **Cierre del 22 de noviembre de 2026.** Con la semilla `12345`, `nether_decorations_and_fluid_ticks_reopen` guarda y reabre diez columnas Anvil en dos cuadrantes. Comprueba estados de bloque, ambos champiñones, fuego, cuarzo, glowstone y los metadatos y ticks pendientes de lava. `hidden_spring_requires_five_rock_neighbors` comprueba la condición de roca para el manantial oculto. `nether_chests_and_population_reopen_in_both_quadrants` verifica los objetos, ranuras, cantidades y daño de los cofres en (−67, 60, −489) y (516, 53, 274), y consulta los grupos y pesos de fortaleza dentro y fuera de las cajas.
-
-  La población usa el estado del RNG al terminar la superficie de su columna de origen y combina las contribuciones vecinas en orden fijo. Los vectores oficiales existentes cubren las fases anteriores a la población. Las nuevas muestras de población y botín proceden de Rust y verifican regresión y persistencia. Pasaron `cargo check --workspace --locked`, `cargo clippy --workspace -- -D warnings` y `cargo nextest run --workspace --locked` con la toolchain GNU de Windows (43 pruebas aprobadas, 0 omitidas).
-- [x] **T2.4e — End.** Implementar `ChunkProviderEnd`, `BiomeEndDecorator` y `WorldGenSpikes` de 1.8. Comparar región DIM1 del centro y columnas de vacío lejanas, límites de la isla, pilares y entidades cristal. Verificar por separado la plataforma de llegada y la aparición del dragón. T4.5 prueba el portal de salida al morir el dragón y la persistencia del resultado.
-
-**Comprobaciones de noviembre de 2026.**
-
-- T2.4b/d. La selección de inicios viables de aldeas, templos/cabañas, monumentos y fortalezas del Nether coincide con ambos JAR en los 65.536 chunks de [−128,127]², para cada una de las semillas 12345 y −9581. El modo `structure-starts` de `tools/TerrainReference.java` produce un byte por chunk. Las piezas y su población siguen pendientes.
-- T2.4c. Al volver a una dimensión tras expulsar su caché, la prueba exige un paquete idéntico al obtenido antes de la expulsión. Por TCP se comprueba también que un mundo antiguo adopta el marcador sin alterar el archivo de ediciones dispersas. Los resultados de exploración y las comparaciones de luz y de paquetes figuran abajo.
-- T2.4e. El centro del End crea una entidad de tipo 63 al cargar las cuatro columnas necesarias. Un cliente 1.8 comprueba su aparición en (0,128,0). WorldGenSpikes reproduce las escrituras de obsidiana, el cristal, su orientación, la tapa de bedrock y el estado aleatorio posterior para un pilar entre chunks y dos emplazamientos descartados. El modo `spike` del oráculo permite repetir esas trazas. Quedan la llamada desde el decorador activo y la persistencia de las entidades.
-**End decorado y geometría de fortalezas (noviembre de 2026).** T2.4e utiliza el mismo proveedor en el spawn y al explorar. Para las nuevas partidas se fija la semilla del flujo de decoración y se puebla la isla central por filas de chunks de −8 a 7. En ese orden, con 12345, los 16.777.216 bloques dan SHA-256 `38c6ef0c9cc838cbd5180fc4d8adac189baa4b854b33eb07105e7ae27536001b` en los dos JAR y en Rust. Coinciden los 17 cristales, sus posiciones y orientaciones. El servidor escribe sus entidades en Anvil y las vuelve a cargar. Las pruebas TCP incluyen un cristal, su pilar, la plataforma de entrada, el dragón y la reapertura. La revisión 1 de los mundos guardados conserva su terreno. Las mecánicas de combate y el portal de salida corresponden a T4.5.
-
-T2.4d ya construye la disposición de las 15 clases de pieza (orientación, profundidad, caja, cofre y semilla de escombros). Se verifica la secuencia completa en [−64,63]². El servidor dibuja las piezas sobre las cuevas y el terreno del Nether. Los bloques y metadatos de 64 columnas a partir de (17,−57) coinciden con ambos JAR en la fase de estructura antes de las actualizaciones de fluidos. Las pruebas Rust `official_fortress_piece_layouts` y `official_fortress_blocks_in_negative_region` comprueban la disposición y los bloques usando los vectores de referencia.
-**Verificación de T2.4b y T2.4d, 22 de noviembre de 2026.** La prueba de cañones compara ahora los tres primers oficiales: en X=0 y −7 la fase conserva el resultado de cuevas y en X=8 lo modifica. Para el Nether se comprueban las cajas de las piezas y de la fortaleza completa en dos áreas de 19 × 19 chunks (semilla 12345), con suelos de netherrack y ladrillo del Nether. Los vectores proceden de las cajas extraídas de los servidores de referencia. Esta prueba cubre la selección del área de aparición; el ciclo de aparición de criaturas sigue pendiente. El generador de blazes en (365,58,−898) incluye su NBT, vuelve a cargarse desde Anvil y desde la plantilla de arena, y se anuncia al cliente mediante 0x35 al entregar la columna. Quedan por verificar la población completa, el botín persistente y la aparición de criaturas para cerrar T2.4d.
-**Vector oficial ya obtenido para T2.4a.** Con semilla numérica `12345`, tipo `DEFAULT` y opciones vacías, tomar la salida de Voronoi (índice 1 de `GenLayer.initializeAllBiomeGenerators`). Recorrer `cz` de −50 a 50 inclusive y, dentro, `cx` en el mismo intervalo. En cada chunk pedir 16 × 16 desde `(16*cx, 16*cz)` y escribir los 256 IDs como bytes, con X variando primero, sin cabecera. Los 2.611.456 bytes de cada servidor oficial dieron SHA-256 `79c0c7d67dbd3613d5b0996cc9a5a3a77b09b312dd878c2575b7d69c4437ed39`. Al fallar, comparar por chunk y mostrar la primera celda distinta. Este vector comprueba biomas finales de una semilla. Relieve, población, luz, estructuras y las demás semillas requieren vectores propios. Las versiones y huellas de los servidores figuran en [ARCHITECTURE.md](ARCHITECTURE.md#reference-material-and-scope).
-
-**Primera diferencia reproducida.** En el bloque mundial X=0, Z=0 de esa semilla, ambos JAR dan el bioma 133. SyRust en `f1be68c`, con `terrain=normal`, envía el ID 2. Para repetirlo, escribir `12345` en `data_dir/seed` antes del primer arranque, entrar al mundo nuevo y leer los 256 bytes de biomas de la columna (0,0) en el paquete 0x26. Su SHA-256 en SyRust es `01688bae138060787410f8ace1ce2c12d14f1629dd3a0b7ac2344420e832c8ab`. En ambas versiones oficiales es `1535bdb6f73aeb3914d5a698cb02fef1263a0a58bf862c31ed56e48bf0cda45e`.
-
-**Mundos de referencia.** Guardar con cada fixture versión y huella del JAR, semilla, tipo, opciones, estructuras activas, dimensión, coordenadas, orden de carga/población y número de ticks. Usar al menos `12345`, una semilla negativa y una por estructura rara con presencia confirmada. Comparar cada sección Anvil decodificada (IDs, Add si existe, metadata y luz), biomas, altura, indicadores de población y NBT de estructuras, entidades y tile entities. Comparar el terreno antes y después de poblar con sus vecinos preparados. Repetir con otro orden en ambos motores para detectar efectos observables. La caché fría, caliente y la ejecución con distintos trabajadores deben reproducir el resultado correspondiente.
-
-**Criterios de aceptación de T2.4.** Usar la semilla persistente y comprobar con clientes Java 1.8.8/1.8.9 que el terreno normal se puede explorar, editar y volver a cargar. Generar columnas fuera del hilo de simulación, priorizar las que necesita el jugador y cancelar solicitudes obsoletas al teletransportarse o salir. Acotar las colas y la caché para que explorar terreno nuevo tenga un coste de memoria controlado.
-
-Contrastar los resultados con [ARCHITECTURE.md](ARCHITECTURE.md). Durante exploración simultánea y teletransportes, registrar TPS, p99 y número de ticks que superan el presupuesto de 50 ms, memoria por jugador activo (objetivo aproximado de 1,5–3 MB) y jugadores por núcleo físico. Verificar cero E/S de disco bloqueante en el hilo de simulación y medir asignaciones tras el calentamiento en serialización y física. Medir por separado generación en frío, acceso desde caché e instanciación de arenas efímeras desde RAM. Para estas arenas aplican el objetivo de instanciación inferior a 2 ms y el límite de 150 MB por mundo de minijuego cargado. Publicar hardware, perfil de compilación, semilla, distancia de visión y carga utilizada junto con los resultados.
-
-#### Avance de T2.4a–c sobre 0d72d0e (2026-11-21)
-
-- **T2.4a.** `src/overworld.rs` reproduce Island y FuzzyZoom en 2.304 celdas por capa para las semillas 12345, −9581 y 281474976723001. Las dos semillas positivas comparten los 48 bits bajos. `src/overworld/noise.rs` reproduce los 24 valores binarios de dos muestras de cuatro octavas con semilla −9581, una de superficie y otra de volumen. Los dos JAR oficiales coinciden. Para repetir el vector final, compilar `tools/BiomeReference.java` con el JAR en el classpath y ejecutar `BiomeReference voronoi 12345 -50 -50 101 101 biomes.bin`. El siguiente paso es completar las capas hasta RiverMix y Voronoi e incorporar sus salidas al cálculo de densidad y superficie.
-- **T2.4b.** `StructureGrid::candidate` coincide con `getStructurePos(MC_1_8)` de cubiomes para nueve candidatos de aldea, templo/cabaña y monumento. `mineshaft_start` coincide con los seis comienzos de mina que encuentra cubiomes en los 4.096 chunks de [−32, 31]² para la semilla 12345. Siguen pendientes la viabilidad por bioma, piezas, tallado, población y NBT.
-- **T2.4c.** Al abrir un Overworld normal persistente, `Store::open` valida o crea `region/generator.json` bajo el bloqueo del escritor. Guarda la semilla y la identidad del algoritmo SyRust que sirve el mundo. La prueba TCP reabre una región sin marcador, compara los bytes de la columna lejana y verifica la edición. Otra prueba compara 0x21 y 0x26 entre dos jugadores con la misma vista. Las fases Vanilla anteriores aún se prueban fuera del generador que atiende a los clientes.
-- **Medición de referencia del generador SyRust.** Windows, Core i3-1005G1, perfil debug GNU, semilla 9581, distancia 1, dos jugadores, 14 desplazamientos por jugador. En una ejecución de `tests/exploration_load.py`, el primer 0x26 llegó a los 72,0 y 72,8 ms desde el inicio del login. Durante la exploración los clientes leyeron 104.545 y 90.007 bytes. Se generaron 252 columnas en 30,86 s de ensayo, con p99 de tick ≤20 ms y un tick por encima de 50 ms. La compilación concurrente limita la comparación de tiempos. Falta medir con el generador Vanilla integrado y los proveedores de T2.4d–e.
-
-#### Generación activa y comprobaciones (2026-11-21)
-
-- **T2.4a.** `Template::overworld` prepara el spawn y `Manager::create` selecciona el proveedor de `Generation::new` para explorar. El vector completo de 12345 coincide con los JAR y con cubiomes MC_1_8. Coinciden las dos escalas en 99 chunks por semilla para 12345, −9581 y 281474976723001. `tools/TerrainReference.java` extrae el terreno oficial por fase. Las pruebas comparan los 825 doubles de dos columnas y los 65.536 estados por columna antes y después de aplicar la superficie. El corpus adicional de 13 columnas incluye Mesa Bryce, isla de setas, océano profundo y biomas nevados. El spawn coincide para 12345 y −9581.
-- **T2.4b.** `src/overworld/carvers.rs` talla cuevas y cañones en las columnas activas. Se comparan tres columnas tras las cuevas y una tras el cañón. Los tres strongholds coinciden en posición con el JAR para dos semillas. Quedan las piezas, el NBT y la secuencia de población con vecinos.
-- **T2.4c.** La región conserva dimensión, semilla, revisión y algoritmo. Las pruebas TCP cubren la reapertura de un mundo antiguo, la vista compartida y el retorno al Overworld. La cola descarta resultados tardíos al cancelar y aísla la misma coordenada entre dos dimensiones. Se cotejan los paquetes 0x21 y 0x26 con huellas oficiales, incluidos los planos de luz. En Windows, Core i3-1005G1, perfil debug GNU, semilla 9581 y distancia 1, dos jugadores recorrieron tres dimensiones durante 31,33 s. Se generaron 252 columnas con p99 de tick ≤2,5 ms y cero overruns. Los primeros bulk llegaron a los 68,8 y 58,1 ms. Los clientes leyeron 105.192 y 99.538 bytes durante la exploración. La repetición tras incorporar la plataforma del End dio 31,08 s, 252 columnas, p99 ≤2,5 ms, dos ticks por encima de 50 ms y RSS máxima muestreada de 34.181.120 bytes. Los primeros bulk llegaron a los 72,3 y 57,7 ms. Con la misma ruta en tres salas Overworld y el modo --overworld-only, fc3d668 y 50a36a6 generaron 252 columnas cada uno. En perfil debug GNU el coste medio por columna pasó de 1,92 a 28,00 ms. Ambos ensayos dieron p99 de tick ≤2,5 ms y cero overruns. La RSS máxima muestreada pasó de 26.382.336 a 29.429.760 bytes.
-- **T2.4d–e.** Seis columnas comprueban el terreno base de Nether y End (centro, X negativa y X lejana). Otras dos comprueban Nether tras la superficie y las cuevas. La llegada al End prepara la plataforma de obsidiana y despeja tres bloques de altura. Quedan fortaleza, población de Nether, pilares, cristales, dragón y verificación NBT al reabrir.
-
-### Fase 3 — Runtime thread-per-core
-
-- [ ] **T3.1** Pinning del hilo de I/O con core_affinity + canales SPSC crossbeam entre I/O y sim (main.rs:83-91, engine.rs:299-303).
-- [ ] **T3.2** Distribuir las conexiones entre los hilos de I/O fijados por núcleo, con buffers BytesMut reutilizados, en lugar de concentrarlas en un único LocalSet.
-
-### Fase 4 — Gameplay
-
-- [ ] **T4.1** Ventanas anvil y enchant (windows.rs:207 líneas) + validación anvil/enchant en crafting.rs.
-- [ ] **T4.2 — Redstone por componente.** Desde `Circuit::changed` y `Circuit::step`, verificar una familia por iteración sobre la cola de ticks de T4.6. Probar potencia débil/fuerte, polvo 15→0, orden de notificación por componente/orientación, bloqueo y cuatro retardos del repetidor, comparador en ambos modos y lectura de contenedores. Probar agotamiento y recuperación de antorcha, pistones normales/pegajosos con quasi-connectivity, slime, 12 bloques frente a 13, bloques inmóviles y tile entity de movimiento. Añadir puertas, trampillas, placas, botones, raíles, tripwire, lámparas, sensores solares, dispensadores, droppers, hoppers y TNT. Comparar por tick potencia, metadatos, inventarios, eventos y cambios de bloque con circuitos oficiales, también girados y cruzando un chunk. Saturar el presupuesto actual de 512 y medir cola, retraso y divergencia bajo carga.
-- [ ] **T4.3** Mobs sobre T1.1: AI por máquinas de estado, A* en grid, spawning por luz/bioma, despawn por distancia.
-- [ ] **T4.4** Completar teclas numéricas en contenedores y doble clic para recoger en inventario y contenedores.
-- [ ] **T4.5 — Aldeas y ciclo de dimensiones.** Sobre T2.4b/d/e y T4.7, probar aldeanos, profesiones, ofertas y gólems. Probar construcción, búsqueda, escala horizontal 8:1 Overworld/Nether, enfriamiento y regreso por portal. En el End comprobar plataforma, teletransporte de endermen, curación del dragón por cristales, destrucción, muerte, experiencia, huevo y portal de salida con comportamiento 1.8. Aceptación: trazas oficiales y viaje de ida/vuelta por TCP con IDs de dimensión, posición, luz, inventario y terreno correctos tras reiniciar.
-- [ ] **T4.6 — Orden del tick de mundo.** Instrumentar primero `Room::run` y comparar el orden observable con `MinecraftServer`, `WorldServer.tick` y `updateEntities`. Cubrir ticks programados con igual vencimiento, prioridad y orden de inserción, ticks aleatorios, eventos de bloque, entidades, tile entities y rastreo de red. Guardar/reabrir con trabajo pendiente. Probar que un cambio de presupuesto no adelanta, pierde ni duplica eventos.
-- [ ] **T4.7 — Colisión, objetos y entidades vivas.** Sobre T4.6, construir trazas de caída libre, losa/escalón, pared diagonal, hielo, telaraña, agua y lava. Comparar posición y velocidad, AABB, suelo y daño en cada tick. Desde `EntityArena::tick` y `collect_drops`, cubrir rebote, empuje fuera de sólidos, fusión tras cambio de coordenada entera o tick 25, pilas incompatibles/llenas, dueño, espera, caducidad y dos jugadores intentando recoger. Para jugadores y mobs cubrir salto, escalera, caída, sprint, knockback y daño/inmunidad. Comparar estado autoritativo y cuantización en red por separado.
-- [ ] **T4.8 — Clima y ticks aleatorios.** Desde `Room::run`, `Room::weather` y el comando de clima, reproducir temporizadores y transiciones de lluvia/trueno, sueño, tiempo y reglas de dimensión. Comparar transiciones de 0x2B y estado al entrar durante una tormenta. Con reloj y RNG iniciales fijados, contrastar rayos, nieve, hielo y evolución de cultivos, hojas y césped. Ensayar `randomTickSpeed` a 0, 3 y un valor mayor; distinguir secciones elegibles y chunks activos de los que solo están en caché.
-
-### Fase 5 — Comandos y permisos
-
-- [ ] **T5.1** Integrar con profiles.rs los niveles 0–4 y los nodos de permiso que commands.rs ya consulta en config.rs.
-- [ ] **T5.2 — Registro dedicado completo.** Usar los 58 nombres canónicos de [ARCHITECTURE.md](ARCHITECTURE.md#dedicated-server-command-registry-java-188-and-189). `src/commands.rs` ya contiene rutas parciales y extensiones; `src/selector.rs` resuelve sobre jugadores. Implementar por dependencias y validar cada comando, subcomando y alias frente al JAR, incluido el catálogo de ayuda visible por permiso.
-  1. Probar `PlayerSelector` y `JsonToNBT`: @p/@a/@r/@e, argumentos posicionales, x/y/z, dx/dy/dz, r/rm, rx/rxm, ry/rym, m, l/lm, c, name, team, type y score por mínimo/máximo. Cubrir negación admitida, entidades no jugador, AABB, orden y conteo negativo. Distinguir NBT tipado de JSON de chat.
-  2. Ejecutar la matriz por familias del registro. Incluir `execute … detect …`, `stats` y resultados en scoreboard, `scoreboard teams`, `trigger`, `testforblocks`, edición de NBT y modos de fill/clone/replaceitem. Para administración, verificar permisos, estado persistente, lista de acceso, expulsión, guardado y parada en una instancia temporal.
-  3. Para cada sintaxis registrar emisor (jugador/consola/bloque), permiso 0–4, entrada válida e inválida, selección vacía/múltiple, estado anterior/posterior, mensajes, estadísticas y completado. Comparar por TCP chat, sugerencias 0x3A y efectos observables. Mantener pruebas propias de las extensiones de SyRust, incluido T5.3.
-- [ ] **T5.3** Completar `/world import` y distinguir la semántica de load y clone, que hoy llaman a `Manager::create`. list, unload y tp ya tienen rutas propias.
-- [ ] **T5.4** Host API Luau con RW de mundo (setblock/getblock/tp) usando la misma autoridad que comandos.
-
-### Fase 6 — Distribuido y orquestación
-
-- [ ] **T6.1** Control plane gRPC para Agones/Nomad (spin up/down <50 ms), sobre metrics.rs /health.
-- [ ] **T6.2** Write-behind ScyllaDB (sqlx) para perfiles masivos, manteniendo lease/claim de profiles.rs:129-231.
-- [ ] **T6.3** Tooling de attach eBPF/XDP + tests de línea (coral_xdp.c ya filtra SYN; falta carga/attach/documentado en setup).
-- [ ] **T6.4** Capa edge proxy/limbo: compat de forwarding con firmas criptográficas (identity.rs Coral47/1 ya existe) y routing a limbo <0.2 MB/jugador.
+| Area | Status | Key Notes |
+| :--- | :---: | :--- |
+| **1. Runtime & Transport** | Partial | `io_uring`, 50 ms batching, compression, per-CPU dispatch (`T3.1–T3.2`), and the 4-stage `Ingress -> Core -> Game -> Egress` 7-tier elastic room pipeline (`T3.3`) complete. Residual tick allocations must be eliminated. |
+| **2. Protocol 47** | Partial | Inbound/outbound packets and sanitization covered. Full Vanilla parity validation in advanced gameplay remains. |
+| **3. World & Generation** | Partial | Overworld, Nether, End, and structures (`T2.4a–e`) integrated. Cold latency in `T2.4b-1b` must drop below `1.2 ms/col`, and `T2.4f` needs sustained load closure. |
+| **4. Gameplay** | Partial | Core combat, partial inventory, basic redstone, and item drops ready. Mobs (`T4.3`), full redstone (`T4.2`), exact physics (`T4.7`), and weather (`T4.8`) remain. |
+| **5. Scripting** | Partial | Luau sandbox and 500 ms hot-reload complete. World R/W Host API (`T5.4`) and AOT plugin loader (`T5.5`) remain. |
+| **6. Distributed & Edge** | Partial | Persistence, SQLx, NATS/Redis, and HMAC forwarding ready. BVH Edge Proxy (`T6.4`), gRPC orchestration (`T6.1`), and eBPF/XDP tooling (`T6.3`) remain. |
 
 ---
 
-## Siguiente bloque
+## Phases and Tasks by Dependency
 
-El proyecto se publica en el workspace de Cargo como `syrust-engine` y se ejecuta con `cargo run --bin syrust`. La marca que reciben los clientes es SyRust. Los identificadores históricos de archivos de mundo, permisos, métricas y forwarding se conservan para que los datos y las integraciones existentes sigan funcionando.
+### Phase 0 — Hygiene & Foundation
+- [x] **T0.1** Active Git repository with exclusions (`target/`, `data/`, `*.log`).
+- [x] **T0.2** Local SQLite startup via encoded URL path in `Profiles::open`.
 
-**T2.4a, primera entrega — Biomas por semilla.** Añadir primero una comparación Rust contra el vector oficial anterior. Implementar la aritmética y las capas de biomas hasta obtener cero diferencias y registrar tiempo y memoria por área. La selección del generador en mundos guardados corresponde a T2.4c. T3.1 sigue pendiente en la fase de runtime.
+### Phase 1 — Memory Core & ECS
+- [x] **T1.1** Generational non-player entity arena (`src/sim/entities.rs`) with zero allocations after warm-up.
+- [x] **T1.2** Zero-copy entity broadcast (`Packet(Arc<Shared>)`) respecting the visibility grid.
+- [x] **T1.3** Block-break item drops and AABB proximity pickup.
+- [x] **T1.4** Experience orbs (spawn, magnetic pull, and pickup) backed by the entity arena.
 
-**Evidencia de la revisión documental.** En la base `f1be68c` se inspeccionaron las entradas de generación, persistencia, tick, física, redstone y comandos. Se contrastaron las clases de los JAR oficiales mediante los mappings MCP, se contaron los comandos de ambas ramas del constructor y se ejecutó GenLayer en las dos versiones. Los archivos de este bloque son `ARCHITECTURE.md` y `ROADMAP.md`. Las cifras siguientes describen el generador original de SyRust. La comparación de bloques de las tres dimensiones, las trazas de mecánicas y el rendimiento del futuro perfil Vanilla están pendientes.
+### Phase 2 — Protocol 47: Chunks & Vanilla 1.8.9 Generation
+- [x] **T2.1** Fast expansion of internal `Section` palettes to Protocol 47 (`u16` LE).
+- [x] **T2.2** Contiguous column grouping via `MapChunkBulk` (`0x26`).
+- [x] **T2.3** Entity culling (frustum + voxel ray-marching) and distance-adaptive throttling.
+- [x] **T2.4a** Overworld DEFAULT biomes (`GenLayer`) and terrain relief with 1.8.9 parity.
+- [x] **T2.4b** Overworld carving (caves/ravines), population, and structures (strongholds, mineshafts, temples, monuments, villages).
+  - [ ] **T2.4b-1b (Pending Optimization):** Complete parallel `primer()` batching, 4-color checkerboard decoration, and $O(1)$ `heightmap` to reduce cold generation from `3.05 ms/col` to `< 1.2 ms/col`.
+- [x] **T2.4c** Asynchronous delivery, seed/algorithm persistence, and dynamic terrain cache.
+- [x] **T2.4d** Nether dimension (`ChunkProviderHell`, fortresses, caves, and population).
+- [x] **T2.4e** End dimension (`ChunkProviderEnd`, central island, obsidian spikes, crystals, and arrival platform).
+- [ ] **T2.4f** Far-horizon streaming (up to 64 chunks) decoupled from `simulation_distance` (validate tick allocations and sustained dense load).
 
-El inventario documentado coincide nombre por nombre con los 58 comandos dedicados de cada JAR. En esta revisión pasaron `cargo check --workspace`, `cargo clippy --workspace -- -D warnings`, las 16 pruebas de `cargo nextest run --workspace --locked` y las ocho pruebas TCP de `tests/protocol47.py`.
+### Phase 3 — Thread-per-Core Runtime & Elastic Room
+- [x] **T3.1** Per-core I/O affinity and bounded SPSC channels per connection (`src/net/lanes.rs`).
+- [x] **T3.2** Connection dispatch across CPU-pinned threads and `BytesMut` buffer pooling.
+- [x] **T3.3** Deterministic 4-stage pipeline (`Ingress -> Core -> Game -> Egress`) and Progressive 7-Tier Elastic Room execution (1 to 10,000+ players) with 10% hysteresis.
 
-La prueba de engine/entity_visibility.rs cubre paquetes compartidos, columnas descargadas y reutilización de slots. Los vectores de aparición siguen el esquema 1.8 de PrismarineJS. La generación de entidades durante el juego corresponde a los bloques siguientes.
+### Phase 4 — Gameplay & Vanilla 1.8.9 Simulation
+- [ ] **T4.1** Anvil and Enchantment Table windows and validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
+- [ ] **T4.2** Component-driven Redstone (quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT, and torch burnout).
+- [ ] **T4.3** Mobs on `T1.1`: state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
+- [ ] **T4.4** Remaining inventory interactions (number-key hotbar swaps in containers and double-click stack collection).
+- [ ] **T4.5** Dimension cycle and villages (trading, iron golems, 8:1 Nether portals, and Ender Dragon boss fight / exit portal).
+- [ ] **T4.6** Strict world tick ordering (`MinecraftServer` / `WorldServer.tick`) and scheduled tick queue.
+- [ ] **T4.7** Exact AABB physics and collisions (falling, liquids, cobwebs, ice slipperiness, item merging, and 1.8 PvP knockback).
+- [ ] **T4.8** Weather cycle, lightning, snow/ice accumulation, and `randomTicks` (`randomTickSpeed`).
 
-T1.3 se verificó con rotura de hierba, aparición de tierra, recogida por AABB e inventario sincronizado sobre TCP. src/engine/drops.rs prueba la recogida por otro jugador cuando el primer inventario está lleno. La espera inicial de recogida es de diez ticks.
+### Phase 5 — Commands, Permissions & Extensibility
+- [ ] **T5.1** Integrate `0-4` permission levels and granular permission nodes into `src/infra/profiles.rs`.
+- [ ] **T5.2** Implement all 58 canonical 1.8.9 dedicated server commands, `PlayerSelector` (`@a/@p/@r/@e`), and `JsonToNBT` parser.
+- [ ] **T5.3** Complete `/world import` and distinguish `load` vs. `clone` semantics.
+- [ ] **T5.4** Extend Luau Host API with world read/write operations (`setblock`, `getblock`, `tp`) under server authority.
+- [ ] **T5.5** *(Optional / Ecosystem)* JVM-free AOT loader for Bukkit/Spigot 1.8.8 plugins (`OW2 ASM -> TeaVM -> Wasmtime .cwasm`).
 
-T1.4 se verificó con dos clientes TCP: baja PvP, aparición y movimiento del orbe, recogida, actualización de XP y retirada de la entidad. El orbe transfiere siete puntos por nivel de la víctima hasta un máximo de cien. La víctima conserva el resto.
-
-Última verificación de T1.4 en Windows GNU con Rust 1.100.0 y Nextest 0.9.150. Pasaron `cargo check --workspace --locked`, `cargo clippy --workspace -- -D warnings`, `cargo nextest run --workspace --locked` (6 pruebas) y `tests/protocol47.py` (5 pruebas TCP).
-
-T2.1 — src/arena.rs expande secuencialmente los índices de 0 a 12 bits por bloque y reserva el paquete completo antes de escribirlo. El test TCP compara bloques, luz y biomas de una columna plana con un vector independiente. En 1.024 lecturas de una columna ya serializada, el contador de asignaciones registró cero. Pasaron check, Clippy, 8 pruebas de Nextest y 5 pruebas TCP.
-
-Medición T2.1 con Criterion 0.5.1 sobre Windows GNU, Intel Core i3-1005G1, Rust 1.100.0, perfil dev con símbolos y opt-level 3 para el paquete principal. Columna plana de una sección, ambos binarios ejecutados consecutivamente, un hilo de análisis, 1 s de calentamiento, 3 s de medición, 30 muestras. La primera serialización pasó de 31,87 µs (IC 95 % 31,14–32,84) a 13,33 µs (12,85–13,79). En caché pasó de 24,69 ns (24,15–25,48) a 24,33 ns (24,21–24,44). En mediciones separadas de 20 muestras, leer y descomprimir una plantilla de 81 columnas tardó 530,35 µs con el archivo en caché del sistema, y construir World con la plantilla en RAM tardó 153,06 ns. El perfil de CPU de 4 s se capturó con flamegraph a 99 Hz; el backend de Windows mostró direcciones sin resolver. Estas cifras corresponden al microbenchmark de serialización y no miden los TPS del servidor bajo carga.
-
-T2.2 — Las dos columnas priorizadas del tick comparten un paquete 0x26 cuando son adyacentes; las demás usan 0x21. Cada sala reutiliza su último lote y envía los cambios de bloques y carteles después del terreno. En Windows GNU pasaron check, Clippy, nueve pruebas Rust y cinco TCP. La prueba de transferencia comprueba las dos cabeceras, el orden de los datos y los bytes del lote y de una columna individual.
-
-T2.3 — engine/entity_visibility.rs aplica una vista conservadora de 160 × 130 grados y hasta cinco rayos de prueba contra bloques sólidos a partir de 16 bloques. A 20 TPS, el intervalo de movimiento es de 1 tick cerca, 2 ticks desde 16 bloques y 4 ticks desde 48 bloques. En Windows GNU pasaron check, Clippy, diez pruebas Rust y seis pruebas TCP. La prueba con dos clientes comprueba la retirada de un jugador distante y su reaparición al girar la cámara. La reducción de tráfico bajo carga sigue pendiente de medición.
-
-T2.4a — src/terrain.rs genera el relieve de siete biomas a partir de coordenadas globales y de la semilla persistente. src/main.rs construye la zona inicial en paralelo antes de arrancar la simulación. Las pruebas comparan los paquetes al invertir el orden de generación, recorren bordes en ambos ejes con coordenadas negativas y comprueban el bloque bajo el jugador con un cliente TCP de protocolo 47. Pasaron cargo check, Clippy, 13 pruebas Rust y 7 pruebas TCP.
-
-Criterion midió 520,96 µs por lote de nueve chunks nuevos en memoria (IC 95 % de 479,78 a 582,22 µs). Semilla 9581, radio 1, dos hilos Rayon, Intel Core i3-1005G1, Windows GNU, Rust 1.100.0, perfil dev con símbolos y opt-level 3 para el paquete principal. Una vez terminadas las pruebas, se usó 1 s de calentamiento y 3 s de medición con 30 muestras. Se capturó además un perfil de CPU a 99 Hz durante 3 s. La carga bajo demanda, la caché y el p99 de tick durante exploración corresponden a T2.4c.
-
-T2.4b — El generador propio añade túneles subterráneos, vetas de carbón, hierro, oro y diamante, robles, cactus y ruinas abiertas de roca o arenisca. Los anclajes dependen de la semilla y de coordenadas globales. Cada chunk reproduce los anclajes vecinos que le afectan y conserva libre de obstáculos la zona inmediata de aparición. Se comprobaron una copa, una veta y un tejado a ambos lados de un borde negativo, el suelo y espacio libre del spawn y la reproducibilidad al invertir el orden de generación. Pasaron cargo check, Clippy, 15 pruebas Rust y 7 pruebas TCP de protocolo 47.
-
-Criterion para nueve chunks recién generados y poblados en memoria: 978,46 µs (IC 95 % de 916,78 µs a 1,0875 ms), frente a los 520,96 µs registrados para el relieve de T2.4a. Semilla 9581, radio 1, dos hilos Rayon, Intel Core i3-1005G1, Windows GNU, Rust 1.100.0, perfil dev con símbolos y opt-level 3 en el paquete principal, 1 s de calentamiento, 3 s de medición y 30 muestras después de las pruebas TCP. Perfil de CPU separado a 99 Hz durante 3 s. La medición corresponde a la generación inicial. T2.4c medirá el efecto sobre los ticks durante la exploración.
-
-T2.4c — El mundo normal solicita las siguientes dos columnas prioritarias de cada jugador. Un trabajador por sala genera el terreno y construye el paquete 0x21. La cola deduplica hasta 32 solicitudes, cancela las que quedan fuera de todas las vistas y descarta los resultados cancelados. El límite de caché dinámica al final de cada tick es 32 columnas más el área de visión configurada por jugador conectado. Al superar ese límite se retiran las columnas fuera de vista. La física y las ediciones consultan la misma columna que se envía al cliente. El trabajador de persistencia guarda la base Anvil y reemplaza atómicamente el archivo generado de cambios dispersos. Para restaurar el mundo hacen falta la semilla, la carpeta de regiones y generated.edits.
-
-Carga reproducible con tests/exploration_load.py, semilla 9581, vista 1, un mundo, dos clientes TCP, 14 teletransportes por jugador a destinos separados en ambos sentidos. En Windows GNU, i3-1005G1 (dos núcleos físicos), Rust 1.100.0, perfil dev con símbolos y paquete principal optimizado a nivel 3, se observaron 617 ticks en 30,875 s (19,98 TPS), p99 de tiempo de trabajo ≤10 ms según el histograma y cero ticks por encima de 50 ms. Se prepararon 252 columnas nuevas en 695,52 µs de media por columna, incluida la primera serialización. RSS en reposo 16.887.808 bytes y máximo muestreado 23.056.384 bytes (incremento de 2,94 MiB por jugador). La carga ensayada equivale a un jugador por núcleo físico del equipo. La capacidad máxima por núcleo y el comportamiento con una vista mayor requieren ensayos separados.
-
-Dos clientes gráficos, Java 1.8.8 y 1.8.9, entraron por el proxy LAN desde el anfitrión. La prueba TCP independiente recibió un chunk lejano, editó un bloque, guardó, abrió de nuevo el servidor sobre el mismo directorio y verificó el bloque por red. Las pruebas de asignaciones de serialización en caché y movimiento de entidades siguen en la suite. El objetivo global de cero asignaciones en todo el tick sigue parcial.
-
-Criterion midió 61,93 ns por consulta y clonación del paquete de una columna poblada en caché (IC 95 % 54,40–73,77 ns, 30 muestras, 1 s de calentamiento y 3 s de medición). Perfil de CPU separado a 99 Hz por 3 s. Pasaron cargo check, Clippy con advertencias como errores, 16 pruebas Rust y 8 TCP.
-
-## Textos originales aportados por el usuario
-
-Se conservan íntegros como material de estudio. La regla de paridad anterior define cómo verificar sus afirmaciones.
-
-<a id="texto-1-generacion"></a>
-
-### Texto 1. Generación
-
-1. Los 3 repositorios exactos que debes estudiar y portarEstos repositorios contienen la ingeniería inversa verificada al 100 % para la versión 1.8.8 / 1.8.9:Cubitect/cubiomes (C puro — La biblia de biomas y estructuras)Qué tiene exactamente: Reimplementa bit a bit todo el sistema GenLayer (las ~20 capas de generación de biomas en 2D), las semillas de chunk, los generadores de ruido (Perlin y Octaves) y las estructuras (aldeas, templos, fortalezas, monumentos oceánicos, minas abandonadas) para versiones desde Beta 1.7 hasta 1.21, incluyendo soporte explícito para MC_1_8.Por qué usarlo: Al estar escrito en C puro sin basura de orientación a objetos de Java, es la traducción más directa y rápida de portar a Rust (i64, u64, aritmética modular y punteros/slices).Archivos clave a revisar en el repo:layers.c / layers.h (todas las funciones mapIsland, mapZoom, mapBiome, mapRiver, mapHills, mapShore, mapSmooth, mapVoronoiZoom).generator.c (setupGenerator, genArea).noise.c (perlinInit, samplePerlin, octaveInit, sampleOctave).KaptainWutax/mc_terrain_java + mc_biome_java + mc_math_java + mc_seed_java (Java modular — Terreno 3D exacto)Qué tiene exactamente: Mientras cubiomes se centra en biomas 2D y estructuras, la suite de KaptainWutax (y el equipo de SeedCracking) reimplementa también la generación de terreno 3D completa (OverworldTerrainGenerator), incluyendo la interpolación trilineal de densidad, niveles del mar, bloques superficiales por bioma y el tallado de cuevas y grietas con paridad exacta respecto al servidor oficial.Por qué usarlo: Separa la lógica de Mojang en librerías limpias y sin dependencias externas, mucho más fáciles de leer que el código ofuscado de MCP.Repositorios de su organización ([github.com/KaptainWutax](https://github.com/KaptainWutax)):mc_math_java: LCG, JRand (java.util.Random exacto), vectores y matrices.mc_biome_java: Pipeline GenLayer de la 1.8.mc_terrain_java: OverworldTerrainGenerator (genera exactamente los mismos bloques de piedra, agua, arena y tierra que ChunkProviderGenerate).MCPHackers/RetroMCP-Java (La fuente de verdad absoluta — 1.8.9 oficial descompilado)Qué tiene exactamente: Descarga el .jar oficial de Mojang (1.8.9) y aplica los mappings de Searge/MCP para darte el código Java real que ejecuta el servidor.Por qué usarlo: cubiomes y mc_terrain_java cubren los biomas, estructuras y el relieve base, pero para la fase final de decoración (populate) (árboles exactos, vetas de minerales con WorldGenMinable, lagos de agua/lava, mazmorras, flores y caña de azúcar), el código descompilado de RetroMCP es el único sitio donde está el 100 % de las constantes y el orden exacto de llamadas al Random.2. Las clases exactas de RetroMCP 1.8.9 que conforman el OverworldSi extraes el código de la 1.8.9 con RetroMCP, esta es la lista cerrada de archivos que debes portar a Rust para tener el Overworld completo:A. Núcleo matemático y ruido (net.minecraft.util y net.minecraft.world.gen)MathHelper.java (tabla SIN_TABLE de 65,536 floats y floor_double).NoiseGeneratorPerlin.java (ruido gradiente 3D y 2D con permutaciones).NoiseGeneratorOctaves.java (suma de octavas de Perlin).NoiseGeneratorSimplex.java (usado para el ruido de superficie en func_180515_a / replaceBlocksForBiome).B. Pipeline de biomas 2D (net.minecraft.world.gen.layer)El punto de entrada es GenLayer.initializeAllBiomeGenerators(long seed, WorldType type, String generatorOptions). Construye exactamente esta cadena de capas:GenLayerIsland (semilla base 1L)GenLayerFuzzyZoom (2000L)GenLayerAddIsland (1L)GenLayerZoom (2001L)GenLayerAddIsland (2L, 50L, 70L)GenLayerRemoveTooMuchOcean (2L)GenLayerAddSnow (2L)GenLayerAddIsland (3L)GenLayerEdge (modos COOL_WARM, HEAT_ICE, SPECIAL con semilla 2L y 3L)GenLayerZoom (2002L, 2003L)GenLayerAddIsland (4L)GenLayerAddMushroomIsland (5L)GenLayerDeepOcean (4L)Rama de Biomas y Elevación: GenLayerBiome (200L) $\rightarrow$ GenLayerZoom (1000L, 1001L) $\rightarrow$ GenLayerBiomeEdge (1000L).Rama de Ríos: GenLayerRiverInit (100L) $\rightarrow$ GenLayerZoom (1000L x2, 1002L, 1003L, 1004L, 1005L) $\rightarrow$ GenLayerRiver (1L) $\rightarrow$ GenLayerSmooth (1000L).Fusión y Detalle: GenLayerHills (1000L) $\rightarrow$ GenLayerRareBiome (1001L) $\rightarrow$ GenLayerZoom (1000L) $\rightarrow$ GenLayerAddIsland (3L) $\rightarrow$ GenLayerZoom (1001L) $\rightarrow$ GenLayerShore (1000L) $\rightarrow$ GenLayerZoom (1002L, 1003L) $\rightarrow$ GenLayerSmooth (1000L) $\rightarrow$ GenLayerRiverMix (100L) $\rightarrow$ GenLayerVoronoiZoom (10L).C. Terreno 3D, Cuevas y Decoración (net.minecraft.world.gen y net.minecraft.world.biome)ChunkProviderGenerate.java:setBlocksInChunk(int x, int z, ChunkPrimer primer) (calcula la densidad 3D en una rejilla de $5 \times 33 \times 5$ e interpola bloques de piedra 1 y agua 9 hasta $Y=63$).replaceBlocksForBiome(...) (coloca césped, tierra, arena, grava y piedra base bedrock entre $Y=0$ y $Y=4$).populate(...) (ejecuta en orden estricto: lagos de agua, lagos de lava, mazmorras, decoración del bioma y animales).MapGenCaves.java y MapGenRavine.java (excavadores de cuevas y cañones).BiomeGenBase.java y BiomeDecorator.java (define minHeight, maxHeight, topBlock, fillerBlock, cantidad de menas y árboles de cada bioma).3. Orden estricto para portarlo a Rust sin perder un solo bitClona cubiomes primero y úsalo como referencia para portar el GenLayer de 1.8 a Rust. Escribe un test que compare el array de salida 16x16 de biomas de GenLayerVoronoiZoom para los chunks (-50..50, -50..50) en la semilla 12345i64 contra la salida real de cubiomes.Usa mc_terrain_java + ChunkProviderGenerate.java (de RetroMCP) para portar setBlocksInChunk y replaceBlocksForBiome.Valida contra un .mca real del servidor oficial 1.8.9:Genera una región r.0.0.mca arrancando minecraft_server.1.8.9.jar con level-seed=12345 y level-type=DEFAULT.Compara los bloques de tu generador Rust frente a los chunks guardados en r.0.0.mca. Mientras mantengas wrapping_mul, wrapping_add, (x as u64) >> n para los >>> de Java y el mismo orden de operaciones f64/f32, obtendrás 0 bloques de diferencia.
-
-<a id="texto-2-mecanicas"></a>
-
-### Texto 2. Mecánicas
-
-1. Mapa de paquetes y clases exactas en RetroMCP 1.8.9Todo el bucle del servidor ocurre en MinecraftServer.tick() (net.minecraft.server.MinecraftServer) 20 veces por segundo (cada 50 ms). Dentro de cada tick, WorldServer.tick() (net.minecraft.world.WorldServer) ejecuta las mecánicas en este orden estricto:A. Física, Gravedad de Entidades e Ítems (net.minecraft.entity)Entity.java (onUpdate / moveEntity):Contiene las cajas de colisión (AxisAlignedBB), detección de líquidos (handleWaterMovement, isInsideOfMaterial), paso por telarañas (setInWeb), hielo (slipperiness) y caídas (fall).EntityItem.java (onUpdate):Gravedad exacta de ítems: En cada tick aplica motionY -= 0.03999999910593033D (0.04), mueve la entidad, aplica rozamiento horizontal (0.98F en el aire, o slipperiness * 0.98F en el suelo) y multiplica motionY *= 0.9800000190734863D.Fusión de ítems (searchForOtherItemsNearby): Comprueba cada cierto número de ticks (2 ticks si está en movimiento, 40 ticks si está quieto) un radio de 0.5 bloques en X/Z para combinar stacks del mismo tipo.Empuje fuera de bloques (pushOutOfBlocks): Lógica exacta que hace que los ítems suban por elevadores de cristal o bloques sólidos.EntityLivingBase.java & EntityPlayer.java:Gravedad de jugadores/mobs (motionY -= 0.08D, multiplicado por 0.9800000190734863D), empuje (knockback en 1.8, incluyendo el sprint-reset / W-tap en EntityPlayer.attackTargetEntityWithCurrentItem) y detección de impactos.B. Redstone, Pistones y Orden de Actualización (net.minecraft.block)La Redstone de la 1.8 tiene reglas muy específicas (como Quasi-Connectivity, Block Update Order y prioridades de ticks) que dependen directamente del código:BlockRedstoneWire.java:Calcula la propagación de señal (calculateCurrentChanges) mediante una lista de bloques afectados (blocksNeedingUpdate). El orden en que se añaden los vecinos (Norte, Sur, Este, Oeste, Arriba, Abajo) determina los circuitos complejos y relojes de 0-ticks.BlockPistonBase.java & BlockPistonMoving.java & TileEntityPiston.java:BlockPistonStructureHelper.java: Algoritmo exacto que calcula la cadena de hasta 12 bloques empujados/tirados, bloques de slime (Blocks.slime_block) y detección de bloques inamovibles (obsidiana, bedrock, tile entities).Quasi-Connectivity (BUD): En shouldBeExtended, el pistón comprueba no solo sus 6 caras, sino también pos.up() como si fuera una puerta de hierro.BlockRedstoneRepeater.java, BlockRedstoneComparator.java, BlockRedstoneTorch.java:Lógica de burnout de antorchas (más de 8 cambios en 60 ticks) y prioridades de WorldServer.scheduleBlockUpdate (updateBlockTick con prioridades -3, -2, -1, 0).C. Clima y Ciclo del Mundo (net.minecraft.world)World.java (updateWeather):Controla rainTime, thunderTime, rainingStrength y thunderingStrength (interpolación suave de 0.0F a 1.0F en pasos de 0.01F por tick).WorldServer.java (updateBlocks):Random Ticks: Selecciona 3 bloques aleatorios por cada sub-chunk de $16 \times 16 \times 16$ (randomTickSpeed = 3) para crecimiento de cultivos, hojas, propagación de césped y congelación de agua.Rayos y Nieve: Calcula precipitationHeight y tiene una probabilidad de 1 / 100,000 por chunk cargado durante tormenta (isThundering()) para generar un EntityLightningBolt.D. Estructuras Vanilla 1.8 (net.minecraft.world.gen.structure)Todas heredan de MapGenStructure.java y guardan sus datos NBT en data/<Estructura>.dat para que el comando /locate (o los ojos de Ender) y la generación de mobs (como brujas o guardians) funcionen:MapGenVillage.java & StructureVillagePieces.java: Aldeas (con sus 4 variantes de camino/material en 1.8 y generación de herrerías/cofres).MapGenStronghold.java & StructureStrongholdPieces.java: Las 3 fortalezas de la 1.8 (en 1.8 solo se generan 3 strongholds en un anillo entre 640 y 1152 bloques del origen, a diferencia de los 128 de la 1.9+).MapGenMineshaft.java & StructureMineshaftPieces.java: Minas abandonadas.MapGenScatteredFeature.java & ComponentScatteredFeaturePieces.java: Templos del desierto, templos de la jungla, cabañas de brujas e iglús (nota: los iglús llegaron en 1.9, en 1.8 son solo desierto, jungla y bruja).StructureOceanMonument.java & StructureOceanMonumentPieces.java: Monumentos oceánicos (añadidos en 1.8) con sus salas exactas y generación de Elder Guardians.MapGenNetherBridge.java & StructureNetherBridgePieces.java: Fortalezas del Nether.E. Todos los Comandos Vanilla 1.8 (net.minecraft.command)En 1.8 existen exactamente 48 comandos vanilla registrados en ServerCommandManager.java (net.minecraft.command.ServerCommandManager). No necesitas adivinar su sintaxis ni sus selectores:Selectores de entidades (@p, @a, @r, @e): Están todos implementados en PlayerSelector.java (net.minecraft.command.PlayerSelector), con todos sus argumentos de la 1.8 (x, y, z, r, rm, m, c, l, lm, team, name, dx, dy, dz, rx, rxm, ry, rym, type, score_*).Parser de NBT en comandos: JsonToNBT.java (net.minecraft.nbt.JsonToNBT) — permite parsear los tags JSON/SNBT de /give, /summon, /setblock, /blockdata, /entitydata y /testfor exactamente como en 1.8.Comandos clave de 1.8: CommandExecuteAt (/execute), CommandFill (/fill), CommandClone (/clone), CommandBlockData (/blockdata), CommandEntityData (/entitydata), CommandStats (/stats), CommandTitle (/title), CommandWorldBorder (/worldborder), CommandParticle (/particle), CommandScoreboard (/scoreboard), CommandTrigger (/trigger), además de los clásicos (/gamemode, /tp, /give, /effect, /enchant, /gamerule, etc.).2. Repositorios y documentación técnica complementariaAdemás de tu propio descompilado con RetroMCP-Java (1.8.9), estos recursos te ahorrarán semanas de depuración:wiki.vg (Archivo histórico de Protocolo 47 — 1.8.x):Documenta la representación exacta en red de cada entidad, metadatos de bloques (Block Data de 4 bits: id << 4 | meta), formato de paquetes de explosiones, partículas, clima (Change Game State) y contenedores.Documentación de Technical Minecraft (Carpet Mod / gnembon / MethodZz):Aunque Carpet Mod es de 1.12+, los artículos técnicos y repositorios de gnembon y la Technical Minecraft Wiki explican al detalle el orden interno de fases de un tick en Minecraft Java (NextTickList, BlockEvents de pistones/bloques musicales, TileEntities, Entities y paquetes de red), cuya arquitectura base es idéntica a la 1.8.9.Cubitect/cubiomes (finders.c):Si quieres verificar rápidamente que las coordenadas de tus Strongholds, Aldeas, Monumentos Oceánicos y Templos coinciden al 100 % con 1.8.9, usa las funciones getStructurePos y getStrongholdPositions de cubiomes para MC_1_8 como suite de tests unitarios en Rust.3. Estrategia recomendada para portar todo esto a Rust con IAPara que la IA no mezcle mecánicas de versiones modernas (como el combate de 1.9, los observadores de 1.11 o Brigadier de 1.13), trabaja por subsistemas aislados pasando siempre la clase Java de RetroMCP 1.8.9:Bucle de Tick Determinista (WorldServer::tick):Implementa primero el orden exacto de ejecución del tick: updateWeather $\rightarrow$ tickUpdates (ticks programados de redstone/fluidos) $\rightarrow$ updateBlocks (random ticks) $\rightarrow$ sendQueuedBlockEvents (pistones) $\rightarrow$ updateEntities $\rightarrow$ tickPlayers.Física y Colisiones AABB:Porta AxisAlignedBB.java y Entity::moveEntity antes de programar mobs o ítems; toda la física de 1.8 depende de cómo se resuelven primero las colisiones en Y, luego en X y finalmente en Z.Sistema de Comandos y Selectores:Porta PlayerSelector.java y JsonToNBT.java como módulos independientes; una vez hechos, cada comando de net.minecraft.command.* es una función pura de ~50–150 líneas que puedes portar uno a uno.
-
-## Referencias locales
-
-Las fuentes y clases Java, los clientes de comparación y las herramientas auxiliares de Python y Bash se conservan en la carpeta local `FONTS EXTRAS`. Las rutas históricas de esas herramientas se interpretan desde esa carpeta. Las dos tablas de geometría en src/overworld forman parte de los datos del motor Rust.
-
-Guarda también en esa carpeta los JAR, los demás derivados de la JVM y cualquier herramienta de comparación que use tecnologías ajenas a [ARCHITECTURE.md](ARCHITECTURE.md#local-references-and-the-published-repository). Antes de publicar, revisa el índice de Git para comprobar que excluye ese material, incluso si alguna copia ya estaba versionada, y que incluye `checklist.md`.
+### Phase 6 — Distributed Infrastructure, Edge Proxy & Scale
+- [ ] **T6.1** gRPC/HTTP control plane for Agones / Nomad orchestration (`< 50 ms` spin-up/down).
+- [ ] **T6.2** Write-behind ScyllaDB driver (`sqlx`) for massive player profiles while preserving lease/claim semantics.
+- [ ] **T6.3** Deployment tooling and line-rate tests for the eBPF/XDP anti-DDoS filter (`linux/coral_xdp.c`).
+- [ ] **T6.4** Horizontal Rust Edge Proxy with zero-copy IPC (`rkyv`), limbo routing (`< 0.2 MB/player`), and BVH spatial multicasting with progressive entity capping.

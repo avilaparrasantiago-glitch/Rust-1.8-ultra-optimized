@@ -1,5 +1,5 @@
 use crate::packets::Stack;
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Receiver;
 use mlua::{ChunkMode, Function, Lua, LuaOptions, StdLib, Table, VmState};
 use std::{
     io::{self, Read},
@@ -137,61 +137,54 @@ fn source(path: &Path) -> io::Result<String> {
     String::from_utf8(bytes).map_err(io::Error::other)
 }
 pub struct Scripts {
-    pub events: Sender<Event>,
-    pub replies: Receiver<Reply>,
+    game: Option<Game>,
+    reload: Receiver<Game>,
     stop: Arc<AtomicBool>,
 }
 impl Scripts {
     pub fn start(path: PathBuf) -> io::Result<Self> {
         let initial = source(&path)?;
-        let mut game = Some(Game::load(&initial).map_err(io::Error::other)?);
-        let (events, rx) = crossbeam_channel::bounded(256);
-        let (tx, replies) = crossbeam_channel::bounded(256);
+        let game = Some(Game::load(&initial).map_err(io::Error::other)?);
+        let (tx, reload) = crossbeam_channel::bounded(1);
         let stop = Arc::new(AtomicBool::new(false));
         let closed = stop.clone();
         std::thread::Builder::new()
-            .name("luau-events".into())
+            .name("luau-reload".into())
             .spawn(move || {
                 let mut last = initial;
-                let mut check = Instant::now();
                 while !closed.load(Acquire) {
-                    if check.elapsed() >= Duration::from_millis(500) {
-                        check = Instant::now();
-                        if let Ok(next) = source(&path)
-                            && next != last
-                        {
-                            match Game::load(&next) {
-                                Ok(g) => game = Some(g),
-                                Err(e) => eprintln!("Luau reload rejected: {e}"),
-                            }
-                            last = next;
-                        }
-                    }
-                    match rx.recv_timeout(Duration::from_millis(100)) {
-                        Ok(event) => {
-                            if let Some(g) = &game {
-                                match g.event(event) {
-                                    Ok(Some(reply)) => {
-                                        let _ = tx.try_send(reply);
-                                    }
-                                    Ok(None) => {}
-                                    Err(e) => {
-                                        eprintln!("Luau listener disabled: {e}");
-                                        game = None;
-                                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                    if let Ok(next) = source(&path)
+                        && next != last
+                    {
+                        match Game::load(&next) {
+                            Ok(g) => {
+                                if tx.send(g).is_err() {
+                                    break;
                                 }
                             }
+                            Err(e) => eprintln!("Luau reload rejected: {e}"),
                         }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                        Err(_) => break,
+                        last = next;
                     }
                 }
             })?;
-        Ok(Self {
-            events,
-            replies,
-            stop,
-        })
+        Ok(Self { game, reload, stop })
+    }
+    pub(crate) fn begin_tick(&mut self) {
+        if let Ok(game) = self.reload.try_recv() {
+            self.game = Some(game);
+        }
+    }
+    pub(crate) fn handle(&mut self, event: Event) -> Option<Reply> {
+        match self.game.as_ref()?.event(event) {
+            Ok(reply) => reply,
+            Err(e) => {
+                eprintln!("Luau listener disabled: {e}");
+                self.game = None;
+                None
+            }
+        }
     }
 }
 impl Drop for Scripts {

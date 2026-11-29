@@ -55,11 +55,12 @@ impl Circuit {
             self.queue.push_back(p);
         }
     }
-    pub fn step_active(
+    pub(crate) fn step_profile(
         &mut self,
         w: &mut World,
         tick: u64,
         out: &mut Vec<(BlockPos, u16)>,
+        pistons: bool,
         active: impl Fn(BlockPos) -> bool,
     ) {
         out.clear();
@@ -109,8 +110,12 @@ impl Circuit {
                 self.queue.push_back(p);
                 continue;
             }
-            self.queued.remove(&p);
             let s = w.block(p);
+            if !pistons && matches!(s >> 4, 29 | 33) {
+                self.queue.push_back(p);
+                continue;
+            }
+            self.queued.remove(&p);
             let id = s >> 4;
             let meta = s & 15;
             if !matches!(id, 55 | 93 | 94 | 64 | 71 | 96 | 167 | 29 | 33) {

@@ -1,7 +1,16 @@
 mod drops;
+#[path = "sim/elastic.rs"]
+mod elastic;
 mod entity_visibility;
 mod generation;
 mod horizon;
+#[path = "sim/scheduler.rs"]
+mod scheduler;
+#[path = "sim/tick.rs"]
+mod tick;
+#[cfg(test)]
+#[path = "sim/room_load_tests.rs"]
+mod room_load_tests;
 mod windows;
 use crate::{
     arena::{BlockPos, ColumnPos, Template, World, column},
@@ -51,10 +60,18 @@ pub struct Player {
     pub team: String,
     pub inv: Inventory,
     input: lanes::Consumer<Action>,
-    output: lanes::Producer<Packet>,
+    output: Outbox,
+    actions: std::collections::VecDeque<Action>,
+    disconnected: bool,
+    allowance: usize,
+    review_visibility: bool,
+    removed: Vec<i32>,
+    next_seen: HashMap<i32, u64>,
+    candidates: std::collections::BinaryHeap<(u64, i32, usize)>,
     failed: AtomicBool,
     pub ground: bool,
     pub flying: bool,
+    pub(crate) spectator_flight_multiplier: f32,
     sprint: bool,
     fall: f64,
     pub spawn: [f64; 3],
@@ -81,6 +98,43 @@ pub struct Player {
     pub kills: i32,
     pub deaths: i32,
 }
+struct Outbox {
+    wire: lanes::Producer<Packet>,
+    pending: std::cell::RefCell<Vec<Packet>>,
+    staged: bool,
+}
+
+impl Outbox {
+    fn new(wire: lanes::Producer<Packet>) -> Self {
+        Self {
+            wire,
+            pending: std::cell::RefCell::new(Vec::with_capacity(192)),
+            staged: false,
+        }
+    }
+    fn remaining(&self) -> usize {
+        self.wire
+            .remaining()
+            .saturating_sub(self.pending.borrow().len())
+    }
+    fn try_send(&self, packet: Packet) -> Result<(), ()> {
+        if self.staged {
+            if self.remaining() == 0 {
+                return Err(());
+            }
+            self.pending.borrow_mut().push(packet);
+            Ok(())
+        } else {
+            self.wire.try_send(packet).map_err(|_| ())
+        }
+    }
+    fn flush(&mut self) -> bool {
+        self.pending
+            .get_mut()
+            .drain(..)
+            .all(|p| self.wire.try_send(p).is_ok())
+    }
+}
 impl Player {
     pub(crate) fn new(
         id: i32,
@@ -93,7 +147,14 @@ impl Player {
             id,
             identity,
             input,
-            output,
+            output: Outbox::new(output),
+            actions: std::collections::VecDeque::with_capacity(48),
+            disconnected: false,
+            allowance: 48,
+            review_visibility: true,
+            removed: Vec::new(),
+            next_seen: HashMap::new(),
+            candidates: Default::default(),
             failed: AtomicBool::new(false),
             pos: [0.; 3],
             look: [0.; 2],
@@ -109,6 +170,7 @@ impl Player {
             dig: None,
             ground: false,
             flying: false,
+            spectator_flight_multiplier: 1.0,
             sprint: false,
             fall: 0.,
             spawn: [0.; 3],
@@ -161,6 +223,12 @@ impl Player {
             team: self.team.clone(),
             scores: self.scores.clone(),
         }
+    }
+    fn flight_multiplier(&self) -> f32 {
+        if self.mode == 3 { self.spectator_flight_multiplier } else { 1.0 }
+    }
+    pub(crate) fn abilities(&self) -> Packet {
+        p::abilities_with_speed(self.mode, self.flying, 0.05 * self.flight_multiplier())
     }
     pub fn send(&self, p: Packet) {
         if self.output.try_send(p).is_err() {
@@ -228,6 +296,7 @@ fn room_core(cores: &[core_affinity::CoreId], index: usize) -> core_affinity::Co
 }
 
 pub struct Manager {
+    compute: rayon::ThreadPool,
     cores: Vec<core_affinity::CoreId>,
     pub node_id: uuid::Uuid,
     pub mesh: std::sync::OnceLock<tokio::sync::mpsc::Sender<String>>,
@@ -237,7 +306,8 @@ pub struct Manager {
     lanes: RwLock<BTreeMap<String, Arc<Lane>>>,
     pub template: Arc<Template>,
     pub next: AtomicI32,
-    pub stopping: AtomicBool,
+    pub stopping: Arc<AtomicBool>,
+    hosts: Vec<Sender<scheduler::Assignment>>,
     threads: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 impl Manager {
@@ -251,7 +321,37 @@ impl Manager {
             .filter(|ids| !ids.is_empty())
             .ok_or_else(|| io::Error::other("no available CPU for network thread"))?;
         let metrics = Arc::new(Metrics::for_io(cores.len()));
+        let pins = cores.clone();
+        let compute = rayon::ThreadPoolBuilder::new()
+            .num_threads(pins.len())
+            .spawn_handler(move |worker| {
+                let core = pins[worker.index()];
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                std::thread::Builder::new()
+                    .name(format!("room-compute-{}", core.id))
+                    .spawn(move || {
+                        let pinned = core_affinity::set_for_current(core);
+                        if tx.send(pinned).is_ok() && pinned { worker.run(); }
+                    })?;
+                if rx.recv().map_err(io::Error::other)? {
+                    Ok(())
+                } else {
+                    Err(io::Error::other(format!("cannot pin compute worker to CPU {}", core.id)))
+                }
+            })
+            .build()
+            .map_err(io::Error::other)?;
+        let stopping = Arc::new(AtomicBool::new(false));
+        let count = cores.len().saturating_sub(1).max(1);
+        let mut hosts = Vec::with_capacity(count);
+        let mut threads = Vec::with_capacity(count);
+        for i in 0..count {
+            let (sender, handle) = scheduler::start(room_core(&cores,i), stopping.clone())?;
+            hosts.push(sender);
+            threads.push(handle);
+        }
         let mgr = Arc::new(Self {
+            compute,
             cores,
             node_id: uuid::Uuid::new_v4(),
             mesh: Default::default(),
@@ -261,16 +361,24 @@ impl Manager {
             template: Arc::new(template),
             lanes: RwLock::new(BTreeMap::new()),
             next: AtomicI32::new(1),
-            stopping: AtomicBool::new(false),
-            threads: Default::default(),
+            stopping,
+            hosts,
+            threads: std::sync::Mutex::new(threads),
         });
         for name in &mgr.cfg.worlds {
-            mgr.create(name)?;
+            if let Err(error) = mgr.create(name) {
+                mgr.shutdown();
+                return Err(error);
+            }
         }
         Ok(mgr)
     }
     pub fn shutdown(&self) {
-        self.stopping.store(true, Release);
+        // Finish any room registration before the workers drain their final assignments.
+        {
+            let _lanes = self.lanes.write().unwrap_or_else(|e| e.into_inner());
+            self.stopping.store(true, Release);
+        }
         let handles = std::mem::take(&mut *self.threads.lock().unwrap());
         for handle in handles {
             if handle.join().is_err() {
@@ -301,7 +409,7 @@ impl Manager {
             return Err(invalid("invalid world name"));
         }
         let mut map = self.lanes.write().unwrap();
-        if map.len() >= 128 || map.contains_key(name) {
+        if self.stopping.load(Acquire) || map.len() >= 128 || map.contains_key(name) {
             return Err(invalid("world exists or capacity reached"));
         }
         let (enter, rx) = crossbeam_channel::bounded(256);
@@ -317,7 +425,7 @@ impl Manager {
             .get(name)
             .map(|p| crate::scripts::Scripts::start(p.clone()))
             .transpose()?;
-        let core = room_core(&self.cores, map.len());
+        let host = &self.hosts[map.len() % self.hosts.len()];
         let mgr = self.clone();
         let local = lane.clone();
         let normal = self.cfg.arena_file.is_none()
@@ -467,41 +575,40 @@ impl Manager {
         } else {
             None
         };
-        let handle = std::thread::Builder::new()
-            .name(format!("world-{name}"))
-            .spawn(move || {
-                if !core_affinity::set_for_current(core) {
-                    eprintln!("Could not pin simulation thread to CPU {}", core.id);
-                }
-                Room {
-                    distances,
-                    horizon,
-                    strongholds,
-                    dimension,
-                    end_origin_pending: normal && dimension == 1,
-                    world,
-                    generation,
-                    notifications,
-                    scripts,
-                    store,
-                    circuit: Default::default(),
-                    changed: Vec::new(),
-                    furnaces: HashMap::new(),
-                    autosave: true,
-                    mgr,
-                    local,
-                    players: Vec::new(),
-                    last_bulk: None,
-                    entities,
-                    tick: 0,
-                    signs: HashMap::new(),
-                    time: 0,
-                    weather: false,
-                    grid: HashMap::new(),
-                }
-                .run(rx);
-            })?;
-        self.threads.lock().unwrap().push(handle);
+        let room = Room {
+            arrivals: Vec::with_capacity(16),
+            tier: Default::default(),
+            targets: Default::default(),
+            cell_counts: HashMap::new(),
+            active_centers: Vec::new(),
+            events: std::collections::VecDeque::with_capacity(256),
+            distances,
+            horizon,
+            strongholds,
+            dimension,
+            end_origin_pending: normal && dimension == 1,
+            world,
+            generation,
+            notifications,
+            scripts,
+            store,
+            circuit: Default::default(),
+            changed: Vec::new(),
+            furnaces: HashMap::new(),
+            autosave: true,
+            mgr,
+            local,
+            players: Vec::new(),
+            last_bulk: None,
+            entities,
+            tick: 0,
+            signs: HashMap::new(),
+            time: 0,
+            weather: false,
+            grid: HashMap::new(),
+        };
+        host.try_send(scheduler::Assignment::new(room, rx))
+            .map_err(|_| io::Error::other("simulation worker unavailable"))?;
         map.insert(name.into(), lane);
         Ok(())
     }
@@ -530,6 +637,12 @@ impl Manager {
 type EyeLocations = ([(i32, i32); 3], Arc<std::sync::RwLock<Vec<[i32; 3]>>>);
 
 pub struct Room {
+    arrivals: Vec<(Box<Player>, bool)>,
+    tier: elastic::Tier,
+    targets: elastic::Index,
+    cell_counts: HashMap<ColumnPos, (usize, usize)>,
+    active_centers: Vec<ColumnPos>,
+    events: std::collections::VecDeque<crate::scripts::Event>,
     distances: crate::config::WorldDistances,
     horizon: Option<horizon::Horizon>,
     strongholds: Option<EyeLocations>,
@@ -559,191 +672,8 @@ pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
 impl Room {
-    fn run(&mut self, rx: Receiver<(Box<Player>, bool)>) {
-        let mut deadline = Instant::now();
-        let tick = Duration::from_millis(50);
-        while !self.mgr.stopping.load(Acquire) {
-            let start = Instant::now();
-            // Unloaded lanes have only this thread's Arc left. An entrant owns a reservation.
-            if Arc::strong_count(&self.local) == 1 && self.local.occupants.load(Acquire) == 0 {
-                break;
-            }
-            for (p, transfer) in rx.try_iter().take(16) {
-                self.join(p, transfer);
-            }
-            if let Some(generation) = &mut self.generation {
-                generation.collect_ready(
-                    &mut self.world.generated,
-                    &mut self.entities,
-                    self.horizon.as_mut(),
-                );
-            }
-            if self.end_origin_pending
-                && [(0, 0), (1, 0), (0, 1), (1, 1)]
-                    .into_iter()
-                    .all(|pos| self.world.contains(pos))
-            {
-                let dragon = crate::entities::Entity {
-                    kind: crate::entities::EntityKind::Mob { kind: 63 },
-                    position: [0., 128., 0.],
-                    velocity: [0.; 3],
-                    age: 0,
-                };
-                self.end_origin_pending = self.entities.insert(dragon).is_err();
-            }
-            self.tick += 1;
-            self.time = self.time.wrapping_add(1);
-            let mut i = 0;
-            while i < self.players.len() {
-                self.players[i].moved_tick = 0.;
-                self.players[i].age += 1;
-                self.players[i].credit = (self.players[i].credit + 1).min(200);
-                let mut transfer = None;
-                let mut quit =
-                    self.players[i].output.is_closed() || self.players[i].failed.load(Acquire);
-                for _ in 0..48 {
-                    if quit {
-                        break;
-                    }
-                    match self.players[i].input.try_recv() {
-                        Ok(a) => {
-                            transfer = self.action(i, a);
-                            if transfer.is_some() {
-                                break;
-                            }
-                        }
-                        Err(TryRecvError::Disconnected) => {
-                            quit = true;
-                            break;
-                        }
-                        Err(TryRecvError::Empty) => break,
-                    }
-                }
-                if let Some(target) = transfer {
-                    let mut player = Box::new(self.players.swap_remove(i));
-                    let (uuid, id) = (player.identity.uuid, player.id);
-                    if target != self.world.name {
-                        match self.mgr.enter(&target, player, true) {
-                            Ok(()) => {
-                                self.depart(uuid, id);
-                                continue;
-                            }
-                            Err(p) => player = p,
-                        }
-                    }
-                    player.tell("World unavailable.");
-                    self.players.insert(i, *player);
-                    i += 1;
-                    continue;
-                }
-                if quit {
-                    let p = self.players.swap_remove(i);
-                    self.depart(p.identity.uuid, p.id);
-                    continue;
-                }
-                self.advance(i);
-                self.advance_horizon(i);
-                i += 1;
-            }
-            if let Some(generation) = &mut self.generation {
-                generation.trim_view(
-                    &self.players,
-                    i32::from(self.distances.simulation_distance),
-                    self.distances.horizon_view_distance,
-                    &mut self.world.generated,
-                    &mut self.entities,
-                );
-            }
-            if let Some(horizon) = &mut self.horizon {
-                horizon.maintain(&self.players, self.distances.horizon_view_distance);
-            }
-            let players = &self.players;
-            let radius = self.distances.simulation_distance;
-            let bounded = self.mgr.cfg.world_distances.contains_key(&self.world.name);
-            let active = |pos| {
-                !bounded
-                    || players
-                        .iter()
-                        .any(|p| horizon::in_range(pos, column(p.pos), radius))
-            };
-            self.entities.tick_active(|pos| active(column(pos)));
-            drops::collect_drops(&mut self.entities, &mut self.players);
-            let players = &self.players;
-            let active = |pos| {
-                !bounded
-                    || players
-                        .iter()
-                        .any(|p| horizon::in_range(pos, column(p.pos), radius))
-            };
-            self.circuit
-                .step_active(&mut self.world, self.tick, &mut self.changed, |p| {
-                    active((p.0 >> 4, p.2 >> 4))
-                });
-            for &(pos, state) in &self.changed {
-                let pkt = p::block(pos, state);
-                for p in &self.players {
-                    let col = (pos.0 >> 4, pos.2 >> 4);
-                    if p.loaded.contains(&col) || p.far_loaded.contains(&col) {
-                        p.send(pkt.clone());
-                    }
-                }
-            }
-            for (&pos, f) in &mut self.furnaces {
-                if !active((pos.0 >> 4, pos.2 >> 4)) {
-                    continue;
-                }
-                let changed = f.tick();
-                for p in &self.players {
-                    if p.window == Some(Window::Furnace(pos)) {
-                        if changed {
-                            for (i, s) in f.slots.iter().enumerate() {
-                                p.send(p::slot(1, i as i16, *s));
-                            }
-                        }
-                        if self.tick.is_multiple_of(4) {
-                            for (id, value) in
-                                [(0, f.burn), (1, f.fuel_time), (2, f.cook), (3, 200)]
-                            {
-                                p.send(Packet::new(0x31, |w| {
-                                    w.put_u8(1);
-                                    w.put_i16(id);
-                                    w.put_u16(value);
-                                }));
-                            }
-                        }
-                    }
-                }
-            }
-            for p in self.notifications.try_iter().take(64) {
-                self.broadcast(p);
-            }
-            self.script_replies();
-            self.visibility();
-            if self.autosave
-                && self.tick.is_multiple_of(1200)
-                && let Some(store) = &self.store
-            {
-                store.save(self.world.edits.clone());
-            }
-            self.mgr.metrics.tick(start.elapsed().as_micros() as u64);
-            deadline += tick;
-            let now = Instant::now();
-            if deadline < now {
-                deadline = now;
-            } else {
-                std::thread::sleep(deadline - now);
-            }
-        }
-        if let Some(worker) = self.generation.take() {
-            worker.finish();
-        }
-        if let Some(store) = &mut self.store
-            && let Err(e) = store.close(self.world.edits.clone())
-        {
-            eprintln!("Final world save failed: {e}");
-        }
-    }
     fn join(&mut self, mut player: Box<Player>, transfer: bool) {
+        player.output.staged = true;
         if self.dimension == 1 {
             for x in 98..=102 {
                 for z in -2..=2 {
@@ -753,6 +683,7 @@ impl Room {
                         if self.world.block(pos) != state
                             && let Err(error) = self.set_block(pos, state)
                         {
+                            self.local.occupants.fetch_sub(1, Release);
                             player.tell(format!("End arrival failed: {error}"));
                             return;
                         }
@@ -760,7 +691,10 @@ impl Room {
                 }
             }
         }
-        let spawn = self.world.template.spawn().expect("template validated");
+        let Ok(spawn) = self.world.template.spawn() else {
+            self.local.occupants.fetch_sub(1, Release);
+            return;
+        };
         player.window = None;
         player.dig = None;
         if transfer {
@@ -776,6 +710,7 @@ impl Room {
                 self.dimension as i8,
             ));
         }
+        player.review_visibility = true;
         player.loaded.clear();
         player.far_loaded.clear();
         player.far_overlay = None;
@@ -796,7 +731,7 @@ impl Room {
         if player.xp > 0 {
             player.send_xp();
         }
-        player.send(p::abilities(player.mode, player.flying));
+        player.send(player.abilities());
         player.send(p::health(player.hp, 20, 5.));
         player.send(p::game_state(if self.weather { 1 } else { 2 }, 0.));
         player.send(p::list_add(
@@ -804,11 +739,11 @@ impl Room {
             &player.identity.name,
             player.mode,
         ));
-        for peer in &self.players {
-            player.send(p::list_add(
-                peer.identity.uuid,
-                &peer.identity.name,
-                peer.mode,
+        for peers in self.players.chunks(128) {
+            player.send(p::list_add_many(
+                peers
+                    .iter()
+                    .map(|p| (p.identity.uuid, p.identity.name.as_str(), p.mode)),
             ));
         }
         self.broadcast(p::list_add(
@@ -826,10 +761,10 @@ impl Room {
         self.players.push(*player);
         self.notify_script(self.players.len() - 1, "join", 0);
     }
-    fn notify_script(&self, i: usize, kind: &'static str, block: u16) {
-        if let Some(s) = &self.scripts {
+    fn notify_script(&mut self, i: usize, kind: &'static str, block: u16) {
+        if self.scripts.is_some() && self.events.len() < 256 {
             let p = &self.players[i];
-            let _ = s.events.try_send(crate::scripts::Event {
+            self.events.push_back(crate::scripts::Event {
                 kind,
                 player: p.id,
                 name: p.identity.name.clone(),
@@ -838,40 +773,31 @@ impl Room {
             });
         }
     }
-    fn script_replies(&mut self) {
-        for _ in 0..32 {
-            let Some(reply) = self
-                .scripts
-                .as_ref()
-                .and_then(|s| s.replies.try_recv().ok())
-            else {
-                break;
-            };
-            let Some(p) = self.players.iter_mut().find(|p| p.id == reply.player) else {
-                continue;
-            };
-            if let Some(s) = reply.message {
-                p.tell(s);
-            }
-            if let Some(mode) = reply.mode {
-                p.mode = mode;
-                p.flying = mode == 3;
-                p.send(p::game_state(3, mode as f32));
-                p.send(p::abilities(mode, p.flying));
-            }
-            if let Some(stack) = reply.kit {
-                let before = p.inv.slots;
-                if p.inv.add(stack) {
-                    for (i, item) in p.inv.slots.iter().enumerate() {
-                        if before[i] != *item {
-                            p.send(p::slot(0, i as i16, *item));
-                        }
+    fn apply_reply(&mut self, reply: crate::scripts::Reply) {
+        let Some(p) = self.players.iter_mut().find(|p| p.id == reply.player) else {
+            return;
+        };
+        if let Some(s) = reply.message {
+            p.tell(s);
+        }
+        if let Some(mode) = reply.mode {
+            p.mode = mode;
+            p.flying = mode == 3;
+            p.send(p::game_state(3, mode as f32));
+            p.send(p.abilities());
+        }
+        if let Some(stack) = reply.kit {
+            let before = p.inv.slots;
+            if p.inv.add(stack) {
+                for (i, item) in p.inv.slots.iter().enumerate() {
+                    if before[i] != *item {
+                        p.send(p::slot(0, i as i16, *item));
                     }
                 }
             }
-            if let Some(s) = reply.broadcast {
-                self.broadcast(p::text(s));
-            }
+        }
+        if let Some(s) = reply.broadcast {
+            self.broadcast(p::text(s));
         }
     }
     fn depart(&mut self, uuid: uuid::Uuid, id: i32) {
@@ -970,6 +896,7 @@ impl Room {
         let c = column(player.pos);
         let radius = i32::from(self.distances.simulation_distance);
         if player.center != Some(c) {
+            player.review_visibility = true;
             player.center = Some(c);
             player.pending_cols.clear();
             let out = &player.output;
@@ -1099,6 +1026,7 @@ impl Room {
                     };
                     player.send(packet);
                 }
+                player.review_visibility = true;
                 player.loaded.insert(col);
                 player.far_loaded.remove(&col);
                 if let Some(column) = self
@@ -1262,6 +1190,7 @@ impl Room {
                     a.hp = 20.;
                     a.send(p::respawn(self.dimension, a.mode));
                     a.send(p::health(20., 20, 5.));
+                    a.review_visibility = true;
                     a.loaded.clear();
                     a.far_loaded.clear();
                     a.seen.clear();
@@ -1303,6 +1232,11 @@ impl Room {
                     return None;
                 }
                 let before = self.world.block(pos);
+                if self.tier.0 >= 5 {
+                    a.dig = None;
+                    a.send(p::block(pos, before));
+                    return None;
+                }
                 let id = before >> 4;
                 if before == 0 || (id == 7 && a.mode != 1) {
                     return None;
@@ -1337,6 +1271,24 @@ impl Room {
                     return None;
                 }
                 let block = self.world.block(pos);
+                if self.tier.0 >= 5 {
+                    let a = &self.players[i];
+                    let offset = [
+                        (0, -1, 0),
+                        (0, 1, 0),
+                        (0, 0, -1),
+                        (0, 0, 1),
+                        (-1, 0, 0),
+                        (1, 0, 0),
+                    ][usize::from(face)];
+                    if let Ok(y) = u8::try_from(i32::from(pos.1) + offset.1) {
+                        let at = (pos.0 + offset.0, y, pos.2 + offset.2);
+                        a.send(p::block(at, self.world.block(at)));
+                    }
+                    let slot = 36 + usize::from(a.inv.held);
+                    a.send(p::slot(0, slot as i16, a.inv.slots[slot]));
+                    return None;
+                }
                 let id = block >> 4;
                 if matches!(id, 58 | 61 | 62) {
                     self.open_window(i, pos, id);
@@ -1465,7 +1417,7 @@ impl Room {
             return;
         };
         let moved = distance(a.pos, pos).sqrt();
-        if a.moved_tick + moved > 10. || (a.mode != 3 && body_blocked(&self.world, pos)) {
+        if a.moved_tick + moved > 10. * f64::from(a.flight_multiplier()) || (a.mode != 3 && body_blocked(&self.world, pos)) {
             a.teleport(a.pos);
             return;
         }
@@ -1547,69 +1499,17 @@ impl Room {
             &self.entities,
             &self.grid,
             &mut self.players,
+            self.tier,
         );
-        for i in 0..self.players.len() {
-            let viewer = &self.players[i];
-            let c = column(viewer.pos);
-            let origin = viewer.pos;
-            let mut updates = Vec::new();
-            let mut observed = HashSet::new();
-            for col in &viewer.loaded {
-                if (col.0 - c.0).abs() > 5 || (col.1 - c.1).abs() > 5 {
-                    continue;
-                }
-                for &j in self.grid.get(col).into_iter().flatten() {
-                    if j == i {
-                        continue;
-                    }
-                    let target = &self.players[j];
-                    let d = distance(origin, target.pos);
-                    if d > 80. * 80. {
-                        continue;
-                    }
-                    let interval = entity_visibility::interval(d);
-                    let known = viewer.seen.get(&target.id);
-                    // Retain the last absolute position between visibility evaluations.
-                    if known.is_some() && !self.tick.is_multiple_of(interval) {
-                        observed.insert(target.id);
-                        continue;
-                    }
-                    if d >= 256.
-                        && !viewer
-                            .view
-                            .visible(&self.world, viewer.eye(), target.pos, 1.8)
-                    {
-                        continue;
-                    }
-                    observed.insert(target.id);
-                    if known.is_none() {
-                        viewer.send(p::spawn_player(
-                            target.id,
-                            target.identity.uuid,
-                            target.pos,
-                            target.look,
-                        ));
-                    } else if known != Some(&target.revision) {
-                        viewer.send(p::entity_pos(
-                            target.id,
-                            target.pos,
-                            target.look,
-                            target.ground,
-                        ));
-                        viewer.send(p::head(target.id, target.look[0]));
-                    }
-                    updates.push((target.id, target.revision));
-                }
+        let changed = self.targets.refresh(&self.players,self.tier,self.world.block_revision);
+        // Generated columns can arrive or be evicted independently of block edits.
+        let review_all = changed || self.generation.is_some();
+        let (tier, tick, world, targets) = (self.tier, self.tick, &self.world, &self.targets);
+        tier.each(&self.mgr.compute, &mut self.players, |viewer| {
+            if review_all || viewer.review_visibility {
+                targets.track(viewer, world, tier, tick);
             }
-            for &id in viewer.seen.keys() {
-                if !observed.contains(&id) {
-                    viewer.send(p::destroy(id));
-                }
-            }
-            let seen = &mut self.players[i].seen;
-            seen.retain(|id, _| observed.contains(id));
-            seen.extend(updates);
-        }
+        });
     }
 }
 fn reachable(a: &Player, (x, y, z): BlockPos) -> bool {

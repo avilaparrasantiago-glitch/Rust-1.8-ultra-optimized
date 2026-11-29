@@ -64,6 +64,9 @@ pub fn respawn(dim: i32, mode: u8) -> Packet {
     })
 }
 pub fn abilities(mode: u8, flying: bool) -> Packet {
+    abilities_with_speed(mode, flying, 0.05)
+}
+pub fn abilities_with_speed(mode: u8, flying: bool, speed: f32) -> Packet {
     Packet::new(0x39, |w| {
         let flags = match mode {
             1 => 13 | ((flying as u8) << 1),
@@ -71,7 +74,7 @@ pub fn abilities(mode: u8, flying: bool) -> Packet {
             _ => 0,
         };
         w.put_u8(flags);
-        w.put_f32(0.05);
+        w.put_f32(speed);
         w.put_f32(0.1);
     })
 }
@@ -232,15 +235,20 @@ pub fn map(
     }))
 }
 pub fn list_add(uuid: Uuid, name: &str, mode: u8) -> Packet {
+    list_add_many(std::iter::once((uuid, name, mode)))
+}
+pub fn list_add_many<'a>(players: impl ExactSizeIterator<Item = (Uuid, &'a str, u8)>) -> Packet {
     Packet::new(0x38, |w| {
         w.var(0);
-        w.var(1);
-        w.extend_from_slice(uuid.as_bytes());
-        w.string(name);
-        w.var(0);
-        w.var(i32::from(mode));
-        w.var(0);
-        w.put_u8(0);
+        w.var(players.len() as i32);
+        for (uuid, name, mode) in players {
+            w.extend_from_slice(uuid.as_bytes());
+            w.string(name);
+            w.var(0);
+            w.var(i32::from(mode));
+            w.var(0);
+            w.put_u8(0);
+        }
     })
 }
 pub fn list_remove(uuid: Uuid) -> Packet {
@@ -284,9 +292,14 @@ pub fn head(id: i32, yaw: f32) -> Packet {
     })
 }
 pub fn destroy(id: i32) -> Packet {
+    destroy_many(&[id])
+}
+pub fn destroy_many(ids: &[i32]) -> Packet {
     Packet::new(0x13, |w| {
-        w.var(1);
-        w.var(id);
+        w.var(ids.len() as i32);
+        for &id in ids {
+            w.var(id);
+        }
     })
 }
 pub fn velocity(id: i32, v: [f64; 3]) -> Packet {
@@ -296,4 +309,23 @@ pub fn velocity(id: i32, v: [f64; 3]) -> Packet {
             w.put_i16((n.clamp(-3.9, 3.9) * 8000.) as i16);
         }
     })
+}
+
+#[cfg(test)]
+mod room_packet_tests {
+    use super::*;
+
+    #[test]
+    fn shared_room_packets_match_both_official_servers() {
+        // Captured by RoomPacketReference.java against both official server JARs.
+        let rows = [(Uuid::from_u128(1), "A", 0), (Uuid::from_u128(2), "Bee", 3)];
+        assert_eq!(list_add_many(rows.into_iter()).body(), &ROSTER);
+        assert_eq!(destroy_many(&[1, 128, 300, -1]).body(), &DESTROY);
+    }
+
+    const ROSTER: [u8; 49] = [
+        56, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 65, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 66, 101, 101, 0, 3, 0, 0,
+    ];
+    const DESTROY: [u8; 12] = [19, 4, 1, 128, 1, 172, 2, 255, 255, 255, 255, 15];
 }

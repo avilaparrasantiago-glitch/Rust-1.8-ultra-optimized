@@ -34,6 +34,7 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub motd: String,
     pub operators: BTreeMap<Uuid, u8>,
+    pub spectator_flight_multipliers: BTreeMap<Uuid, f32>,
     pub permissions: BTreeMap<Uuid, Vec<String>>,
     pub database_url_env: Option<String>,
     pub redis_url_env: Option<String>,
@@ -64,6 +65,7 @@ impl Default for Config {
             data_dir: "data".into(),
             motd: "SyRust · Protocol 47".into(),
             operators: BTreeMap::new(),
+            spectator_flight_multipliers: BTreeMap::new(),
             permissions: BTreeMap::new(),
             database_url_env: None,
             redis_url_env: None,
@@ -103,6 +105,7 @@ impl Config {
             || c.worlds.is_empty()
             || c.worlds.len() > 128
             || c.operators.values().any(|&l| l > 4)
+            || c.spectator_flight_multipliers.values().any(|speed| !(1.0..=5.0).contains(speed))
             || c.worlds.iter().any(|n| !valid_world(n))
             || c.worlds
                 .iter()

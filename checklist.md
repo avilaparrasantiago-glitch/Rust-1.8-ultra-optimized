@@ -1,79 +1,79 @@
-# Checklist de SyRust
+# SyRust Checklist
 
-## Fase 0 · Repositorio y arranque
+## Phase 0 — Repository and Startup
 
-- [x] T0.1 · Versionar el proyecto y versionar las referencias de `FONTS EXTRAS/` y excluir los artefactos locales.
-- [x] T0.2 · Arrancar con una base SQLite local, incluso en rutas con espacios y caracteres especiales.
+- [x] T0.1 · Version-control the project and reference artifacts in `FONTS EXTRAS/`, excluding local build artifacts.
+- [x] T0.2 · Start up using a local SQLite database, including paths with spaces and special characters.
 
-## Fase 1 · Entidades
+## Phase 1 — Entities
 
-- [x] T1.1 · Almacenar entidades en una arena que reutiliza memoria y conserva identificadores válidos.
-- [x] T1.2 · Compartir paquetes de aparición, movimiento y retirada entre los jugadores que ven la entidad.
-- [x] T1.3 · Soltar objetos al romper bloques y recogerlos por contacto.
-- [x] T1.4 · Generar orbes de experiencia tras una baja y acreditar la experiencia al recogerlos.
+- [x] T1.1 · Store non-player entities in a generational arena that reuses memory and preserves valid identifiers.
+- [x] T1.2 · Share spawn, movement, and destroy packets across players who can see the entity.
+- [x] T1.3 · Drop items on block break and collect them via AABB proximity pickup.
+- [x] T1.4 · Spawn experience orbs on kill and credit experience points upon pickup.
 
-## Fase 2 · Protocolo 47 y mundos
+## Phase 2 — Protocol 47 and Worlds
 
-- [x] T2.1 · Serializar columnas desde sus paletas y verificar los bytes y el coste con y sin caché.
-- [x] T2.2 · Enviar columnas contiguas en un paquete MapChunkBulk.
-- [x] T2.3 · Filtrar entidades por campo de visión y oclusión, y ajustar la frecuencia de envío según la distancia.
-- [x] T2.4a · Reproducir biomas, relieve, superficie y punto de aparición del Overworld DEFAULT.
-- [x] T2.4b · Tallado, piezas de estructuras y población por bioma del Overworld. Aldeas, animales, hielo y nieve verificados el 27 de noviembre de 2026.
-- [ ] T2.4b-1b · Planificador paralelo por dependencias y paridad verificados. Pendiente alcanzar < 1,2 ms/col (mediana medida 3,058 ms/col).
-- [x] T2.4c · Entregar terreno al explorar, conservar mundos y ediciones al reabrir y medir el coste de exploración.
-- [x] T2.4d · Generar terreno, cuevas, fortalezas y decoración del Nether, y conservar cofres y generadores al reabrir.
-- [x] T2.4e · Generar la isla, los pilares, los cristales, la plataforma de llegada y la aparición inicial del dragón en el End.
-- [ ] T2.4f · Radios desacoplados y entrega TCP hasta 64 chunks verificados. Pendiente medir asignaciones y carga sostenida con un horizonte denso.
+- [x] T2.1 · Serialize columns from internal palettes and verify output bytes and latency with and without cache.
+- [x] T2.2 · Send contiguous columns in a single `MapChunkBulk` (`0x26`) packet.
+- [x] T2.3 · Filter entities by frustum and voxel occlusion, adjusting update cadence based on distance.
+- [x] T2.4a · Reproduce biomes, terrain relief, surface blocks, and spawn point for the Overworld DEFAULT generator.
+- [x] T2.4b · Overworld carving, structure pieces, and per-biome population (villages, passive animals, ice, and snow verified on 2026-11-27).
+- [ ] T2.4b-1b · Parallel dependency scheduler and parity verified; remaining goal is reaching `< 1.2 ms/col` (current median measured at `3.058 ms/col`).
+- [x] T2.4c · Deliver terrain during exploration, persist worlds and edits across restarts, and benchmark exploration cost.
+- [x] T2.4d · Generate Nether terrain, caves, fortresses, and decorations, preserving chests and spawners on reopen.
+- [x] T2.4e · Generate the End island, obsidian pillars, crystals, arrival platform, and initial Ender Dragon spawn.
+- [ ] T2.4f · Decoupled simulation/view radii and TCP delivery up to 64 chunks verified; remaining work is measuring tick allocations and sustained dense horizon load.
 
-## Fase 3 · Ejecución por núcleo y sala elástica progresiva
+## Phase 3 — Per-Core Execution and Progressive Elastic Room
 
-- [x] T3.1 · Hilo de E/S fijado a un núcleo y colas SPSC acotadas en ambos sentidos por conexión.
-- [ ] T3.2 · Repartir conexiones entre esos hilos y reutilizar sus búferes.
-- [ ] T3.3 · Estructurar el tick de 50 ms en cuatro fases deterministas (`Ingress` → `Core` → `Game` → `Egress`) e implementar la escalera progresiva de 7 niveles con 10 % de histéresis (`1–150` → `500` → `1.000` → `3.000` → `5.000` → `8.000` → `10.000+` jugadores por sala).
+- [x] T3.1 · Pin I/O thread to a CPU core with bounded bidirectional SPSC queues per connection.
+- [x] T3.2 · Dispatch incoming connections across CPU-pinned threads and pool `BytesMut` buffers.
+- [x] T3.3 · Structure the 50 ms tick into four deterministic phases (`Ingress -> Core -> Game -> Egress`) and implement the 7-tier progressive ladder with 10% hysteresis (`1–150 -> 500 -> 1,000 -> 3,000 -> 5,000 -> 8,000 -> 10,000+` players per room).
 
-## Fase 4 · Mecánicas de juego
+## Phase 4 — Gameplay Mechanics
 
-- [ ] T4.1 · Implementar ventanas y validación de operaciones de yunque y encantamiento.
-- [ ] T4.2 · Verificar cada componente de redstone, su potencia y el orden de actualización en circuitos Vanilla.
-- [ ] T4.3 · Implementar comportamiento de mobs, búsqueda de caminos, aparición y desaparición.
-- [ ] T4.4 · Completar teclas numéricas en contenedores y recogida por doble clic en inventarios y contenedores.
-- [ ] T4.5 · Completar aldeanos, comercio, gólems, viajes por portales y ciclo del dragón hasta el portal de salida.
-- [ ] T4.6 · Reproducir el orden de los ticks de mundo y conservar eventos pendientes al guardar y reabrir.
-- [ ] T4.7 · Contrastar colisiones, movimiento, daño, fusión y recogida de objetos con trazas por tick.
-- [ ] T4.8 · Reproducir clima, sueño, rayos, nieve, hielo y ticks aleatorios de vegetación.
+- [ ] T4.1 · Implement Anvil and Enchantment Table windows and transaction validation.
+- [ ] T4.2 · Verify every Redstone component, signal strength, and update ordering in Vanilla circuits.
+- [ ] T4.3 · Implement mob AI state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
+- [ ] T4.4 · Complete hotbar number-key swaps in containers and double-click stack collection in inventories and containers.
+- [ ] T4.5 · Complete villagers, trading, iron golems, 8:1 Nether portal travel, and the Ender Dragon lifecycle through the exit portal.
+- [ ] T4.6 · Reproduce world tick execution ordering and persist pending scheduled ticks across save and reload.
+- [ ] T4.7 · Validate collisions, movement, environmental damage, item merging, and pickup against per-tick reference traces.
+- [ ] T4.8 · Reproduce weather cycles, sleep, lightning strikes, snow/ice accumulation, and vegetation random ticks.
 
-## Fase 5 · Comandos, permisos y scripting
+## Phase 5 — Commands, Permissions, and Scripting
 
-- [ ] T5.1 · Integrar los niveles de permiso 0–4 y sus nodos con los perfiles persistentes.
-- [ ] T5.2 · Verificar los 58 comandos dedicados, alias, selectores, permisos, ayuda, mensajes y efectos frente al servidor oficial.
-- [ ] T5.3 · Implementar `/world import` y diferenciar la carga de un mundo de su clonación.
-- [ ] T5.4 · Exponer lectura y edición de bloques y teletransporte a Luau con los mismos permisos que los comandos.
+- [ ] T5.1 · Integrate permission levels `0–4` and granular permission nodes with persistent player profiles.
+- [ ] T5.2 · Verify all 58 canonical dedicated commands, aliases, selectors, permissions, help catalog, messages, and side effects against the official server.
+- [ ] T5.3 · Implement `/world import` and differentiate world loading semantics from world cloning.
+- [ ] T5.4 · Expose world block read/write operations and teleportation to Luau under the same authority rules as commands.
+- [ ] T5.5 · Implement JVM-free AOT loader for Bukkit/Spigot 1.8.8 plugins (`OW2 ASM -> TeaVM -> Wasmtime .cwasm`).
 
-## Fase 6 · Distribución, proxy BVH y operación
+## Phase 6 — Distribution, BVH Proxy, and Operations
 
-- [ ] T6.1 · Controlar el arranque y la parada con gRPC y Agones/Nomad en menos de 50 ms.
-- [ ] T6.2 · Escribir perfiles de forma diferida en ScyllaDB conservando la exclusividad de cada perfil.
-- [ ] T6.3 · Documentar y probar la carga y conexión del filtro eBPF/XDP en la interfaz de red.
-- [ ] T6.4 · Completar el proxy horizontal con IPC zero-copy `rkyv`, forwarding firmado, enrutamiento a limbo (<0,2 MB/jugador) y difusión espacial BVH con recorte progresivo de entidades visibles por cliente (`sin límite → 150 → 120 → 100 → 85 → 70 → 60`).
-- [ ] T6.5 · Implementar generador de carga masiva en Rust (5.000–10.000 bots *headless* Protocolo 47) y perfilado Tracy para validar los 7 escalones progresivos y salas aisladas.
+- [ ] T6.1 · Control instance spin-up and teardown via gRPC with Agones/Nomad in under 50 ms.
+- [ ] T6.2 · Persist player profiles asynchronously to ScyllaDB using write-behind caching while preserving lease/claim exclusivity.
+- [ ] T6.3 · Document and test loading and attaching the eBPF/XDP anti-DDoS filter on the network interface.
+- [ ] T6.4 · Complete the horizontal Rust Edge Proxy with zero-copy `rkyv` IPC, signed forwarding, limbo routing (`< 0.2 MB/player`), and BVH spatial multicasting with progressive per-client visible entity capping (`unlimited -> 150 -> 120 -> 100 -> 85 -> 70 -> 60`).
 
-## Criterios transversales del roadmap
+## Cross-Cutting Roadmap Criteria
 
-- [x] Usar io_uring en Linux y ejecutar el bucle de simulación a intervalos de 50 ms.
-- [x] Agrupar hasta 192 paquetes por ventana, comprimir por trama y adaptar el umbral de compresión.
-- [x] Procesar la entrada 0x00–0x19, validar tamaños y coordenadas y emitir los paquetes secundarios enumerados en el roadmap.
-- [x] Guardar plantillas CORAL47 con paletas y zstd, superponer ediciones y gestionar transferencias y colas de columnas por mundo.
-- [x] Aislar scripts Luau con límites de memoria y ejecución y recargarlos en caliente.
-- [x] Guardar mundos periódicamente con bloqueo exclusivo, persistir la semilla y reservar perfiles con escritura diferida a disco.
-- [x] Exigir forwarding firmado en listeners públicos, rechazar repeticiones y conectar chat NATS y heartbeat Redis.
-- [ ] Verificar cero asignaciones en el tick completo tras el calentamiento y medir p99, ticks mayores de 50 ms y recursos bajo carga.
-- [ ] Cuantificar el ahorro de ancho de banda del agrupamiento y del filtrado de entidades bajo carga.
-- [ ] Verificar la carga de un mundo de arena en menos de 2 ms, completar la persistencia Anvil, lograr generación/población `< 1,2 ms/col` con tubería paralela `rayon` de 2 olas sin `fsync` bloqueante y validar el streaming de horizonte lejano hasta 64 chunks (1.024 bloques).
-- [ ] Completar la compatibilidad de Protocolo 47 y la paridad de juego con clientes 1.8.8 y 1.8.9, incluido el lanzamiento del ojo de Ender.
-- [ ] Contrastar población y botín del Nether con muestras independientes del servidor oficial.
-- [ ] Documentar versión, huella, semilla, coordenadas y orden de población de cada mundo de referencia, incluidas semillas negativas y estructuras raras.
-- [ ] Comparar bloques, luz, biomas, altura y NBT por sección Anvil antes y después de poblar, variando el orden de carga, la caché y los trabajadores.
-- [ ] Completar la paridad de combate PvP, daño ambiental, dispensadores y elaboración de pociones.
-- [ ] Resolver selectores sobre jugadores y otras entidades sin asignaciones.
-- [ ] Exponer el contador de entidades activas junto a las métricas del servidor.
-- [ ] Verificar las transiciones progresivas de los 7 niveles (con 10 % de histéresis) desde 150 hasta 10.000 bots simultáneos a 20.00 TPS constantes usando particionado espacial `rayon` y difusión BVH en proxy.
+- [x] Use `io_uring` on Linux and execute the simulation loop at 50 ms intervals.
+- [x] Batch up to 192 packets per tick window, compress per frame, and adapt the compression threshold dynamically.
+- [x] Process inbound packets `0x00–0x19`, validate payload sizes and coordinates, and emit all secondary packets listed in the architecture.
+- [x] Save `CORAL47` templates with paletted containers and `zstd`, overlay sparse edits, and manage cross-world transfers and column queues.
+- [x] Sandbox Luau scripts with memory and execution budgets and support hot-reloading.
+- [x] Save worlds periodically under an exclusive file lock, persist the world seed, and claim profiles with asynchronous disk spooling.
+- [x] Enforce signed forwarding on public listeners, reject replay nonces, and connect NATS chat and Redis heartbeats.
+- [ ] Verify zero heap allocations across the full simulation tick after warm-up and measure `p99`, ticks exceeding 50 ms, and resource usage under load.
+- [ ] Quantify bandwidth savings from packet batching and entity visibility culling under load.
+- [ ] Verify RAM arena instantiation in under 2 ms, complete Anvil persistence, achieve `< 1.2 ms/col` generation/population with the lock-free 2-wave `rayon` pipeline, and validate far-horizon streaming up to 64 chunks (1,024 blocks).
+- [ ] Complete full Protocol 47 compatibility and gameplay parity with 1.8.8 and 1.8.9 clients, including Eye of Ender throws.
+- [ ] Validate Nether population and loot tables against independent official server fixtures.
+- [ ] Document version, artifact SHA-1, seed, coordinates, and population order for every reference world, including negative seeds and rare structures.
+- [ ] Compare block IDs, lighting, biomes, heightmaps, and NBT per Anvil section before and after population across varying load orders, cache states, and worker counts.
+- [ ] Complete parity for PvP combat, environmental damage pipelines, dispensers, and potion brewing.
+- [ ] Resolve target selectors across both players and non-player entities without heap allocations.
+- [ ] Expose the active entity counter alongside server telemetry metrics.
+- [ ] Verify progressive tier transitions across all 7 tiers (with 10% hysteresis) from 150 up to 10,000 concurrent players at a constant 20.00 TPS using `rayon` spatial partitioning and proxy-side BVH multicasting.

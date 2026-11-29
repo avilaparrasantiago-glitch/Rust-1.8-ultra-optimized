@@ -74,6 +74,7 @@ struct Slot {
 /// Bounded storage with a dense tick order and stable handles across swap-removal.
 pub struct EntityArena {
     dense: Vec<(EntityId, Entity)>,
+    live: Vec<bool>,
     slots: Vec<Slot>,
     free: Option<usize>,
     limit: usize,
@@ -83,6 +84,7 @@ impl EntityArena {
     pub fn with_capacity(limit: usize) -> Self {
         Self {
             dense: Vec::with_capacity(limit),
+            live: Vec::with_capacity(limit),
             slots: Vec::with_capacity(limit),
             free: None,
             limit,
@@ -169,36 +171,101 @@ impl EntityArena {
         self.tick_active(|_| true);
     }
     pub fn tick_active(&mut self, active: impl Fn([f64; 3]) -> bool) {
-        self.retain(|_, entity| {
-            if !active(entity.position) {
-                return true;
-            }
-            for (position, velocity) in entity.position.iter_mut().zip(entity.velocity) {
-                *position += velocity;
-            }
-            entity.age = entity.age.saturating_add(1);
-            if let EntityKind::EnderEye { target } = entity.kind {
-                let dx = target[0] - entity.position[0];
-                let dz = target[2] - entity.position[2];
-                let range = dx.hypot(dz);
-                let speed = entity.velocity[0].hypot(entity.velocity[2]);
-                let mut speed = speed + (range - speed) * 0.0025;
-                if range < 1. {
-                    speed *= 0.8;
-                    entity.velocity[1] *= 0.8;
-                }
-                let angle = dz.atan2(dx);
-                entity.velocity[0] = speed * angle.cos();
-                entity.velocity[2] = speed * angle.sin();
-                let vertical = if entity.position[1] < target[1] {
-                    1.
-                } else {
-                    -1.
-                };
-                entity.velocity[1] += (vertical - entity.velocity[1]) * 0.015;
-                return entity.age <= 80;
-            }
-            true
+        self.tick_filtered(|entity| active(entity.position));
+    }
+    pub(crate) fn tick_filtered(&mut self, active: impl Fn(&Entity) -> bool) {
+        self.retain(|_, entity| !active(entity) || advance(entity));
+    }
+
+    pub(crate) fn tick_parallel(
+        &mut self,
+        pool: &rayon::ThreadPool,
+        workers: usize,
+        active: impl Fn(&Entity) -> bool + Sync,
+    ) {
+        use rayon::prelude::*;
+        if self.dense.len() < 2 || workers == 1 {
+            self.tick_filtered(active);
+            return;
+        }
+        self.live.resize(self.dense.len(), true);
+        let batch = self.dense.len().div_ceil(workers);
+        pool.install(|| {
+            self.dense
+                .par_chunks_mut(batch)
+                .zip(self.live.par_chunks_mut(batch))
+                .for_each(|(entries, flags)| {
+                    for ((_, entity), flag) in entries.iter_mut().zip(flags) {
+                        *flag = !active(entity) || advance(entity);
+                    }
+                })
         });
+        // Commit removals in the same swap-removal order as the serial arena.
+        let mut i = 0;
+        while i < self.live.len() {
+            if self.live[i] {
+                i += 1;
+            } else {
+                self.remove(self.dense[i].0);
+                self.live.swap_remove(i);
+            }
+        }
+    }
+}
+
+fn advance(entity: &mut Entity) -> bool {
+    for (position, velocity) in entity.position.iter_mut().zip(entity.velocity) {
+        *position += velocity;
+    }
+    entity.age = entity.age.saturating_add(1);
+    if let EntityKind::EnderEye { target } = entity.kind {
+        let dx = target[0] - entity.position[0];
+        let dz = target[2] - entity.position[2];
+        let range = dx.hypot(dz);
+        let speed = entity.velocity[0].hypot(entity.velocity[2]);
+        let mut speed = speed + (range - speed) * 0.0025;
+        if range < 1. {
+            speed *= 0.8;
+            entity.velocity[1] *= 0.8;
+        }
+        let angle = dz.atan2(dx);
+        entity.velocity[0] = speed * angle.cos();
+        entity.velocity[2] = speed * angle.sin();
+        let vertical = if entity.position[1] < target[1] {
+            1.
+        } else {
+            -1.
+        };
+        entity.velocity[1] += (vertical - entity.velocity[1]) * 0.015;
+        return entity.age <= 80;
+    }
+    true
+}
+
+#[cfg(test)]
+mod elastic_tests {
+    use super::*;
+
+    #[test]
+    fn parallel_ticks_match_serial_handles_order_and_physics() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .build()
+            .unwrap();
+        let mut serial = EntityArena::with_capacity(64);
+        let mut parallel = EntityArena::with_capacity(64);
+        for i in 0..64 {
+            let mut entity = Entity::ender_eye([i as f64, 8., 0.], [4., 9., 6.]);
+            entity.age = 79 + (i % 3) as u64;
+            assert_eq!(serial.insert(entity), parallel.insert(entity));
+        }
+        for _ in 0..4 {
+            let active = |e: &Entity| e.position[0] > 12.;
+            serial.tick_filtered(active);
+            parallel.tick_parallel(&pool, 3, active);
+            assert!(serial.iter().eq(parallel.iter()));
+            let item = Entity::ender_eye([15., 0., 0.], [25., 0., 0.]);
+            assert_eq!(serial.insert(item), parallel.insert(item));
+        }
     }
 }

@@ -383,6 +383,11 @@ async fn session(
     };
     let mut player = Box::new(Player::new(id, identity, inbox, out));
     player.restore(lease, profile);
+    if let Some(&speed) = net.manager.cfg.spectator_flight_multipliers.get(&player.identity.uuid) {
+        player.mode = 3;
+        player.flying = true;
+        player.spectator_flight_multiplier = speed;
+    }
     if net
         .manager
         .enter(&net.manager.cfg.worlds[0], player, in_limbo)

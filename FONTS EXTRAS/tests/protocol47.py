@@ -192,6 +192,16 @@ class PlayTests(unittest.TestCase):
             first.chat("/list")
             first.until(2)
 
+    def test_personal_spectator_flight(self):
+        uid = uuid.UUID(bytes=hashlib.md5(b"OfflinePlayer:Alice").digest(), version=3)
+        with server(spectator_flight_multipliers={str(uid): 5}) as (port, _):
+            for name, expected in [("Alice", (7, 0.25)), ("Bob", (0, 0.05))]:
+                client = self.client(port)
+                client.login(name)
+                flags, speed, _ = struct.unpack(">Bff", client.until(0x39))
+                self.assertEqual(flags, expected[0])
+                self.assertAlmostEqual(speed, expected[1])
+
     def test_read_only_horizon_at_1024_blocks(self):
         # A sparse arena puts a real column at the visual limit and another
         # just outside. Use a raw Zstandard block for a self-contained fixture.

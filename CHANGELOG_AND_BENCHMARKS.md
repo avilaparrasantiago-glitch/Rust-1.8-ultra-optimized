@@ -1,0 +1,62 @@
+# Verification History, Evidence, and Benchmarks — SyRust
+
+This document archives performance measurements, SHA-256 parity hashes, and test suite results recorded upon closing each development block.
+
+---
+
+## Repository Hygiene & Baseline Environment
+* **Repository:** Active Git repository; `.gitignore` excludes `target/`, `data/`, and `*.log`. `Cargo.lock` includes `Criterion` for `--locked` workspace checks.
+* **Mandatory Closure Gates (`AGENTS.md`):** `cargo check --workspace --locked`, `cargo clippy --workspace -- -D warnings`, and `cargo nextest run --workspace --locked`.
+
+---
+
+## Chronological Log by Block
+
+### Phase 1 & Phase 2 Foundation (T1.1 – T2.4c)
+* **T1.1 (Entity Arena):** `tests/entities.rs` verified generational slot reuse and **0 heap allocations** across 1,024 insert/tick/remove cycles after warm-up.
+* **T1.3 / T1.4 (Item Drops & XP Orbs):** Verified with TCP clients; 10-tick pickup delay and 7 XP transferred per victim level (capped at 100).
+* **T2.1 (Column Serialization):** Criterion (Windows GNU, Intel i3-1005G1, Rust 1.100.0):
+  * First serialization: reduced from `31.87 us` to `13.33 us`.
+  * Cached read: `24.33 ns` (0 allocations across 1,024 reads).
+  * Loading and decompressing an 81-column template: `530.35 us`; RAM instantiation: `153.06 ns`.
+* **T2.3 (Entity Culling):** Conservative $160^\circ \times 130^\circ$ frustum with up to 5 voxel occlusion rays beyond 16 blocks; adaptive update cadence of 1 tick (<16b), 2 ticks (16–48b), and 4 ticks (>48b).
+* **T2.4a (Overworld Biomes & Relief):**
+  * Official vector for seed `12345` (`cz` and `cx` in `[-50, 50]`, 2,611,456 bytes): SHA-256 `79c0c7d67dbd3613d5b0996cc9a5a3a77b09b312dd878c2575b7d69c4437ed39`, matching both 1.8.8/1.8.9 JARs and `cubiomes`.
+  * Criterion (9 new chunks in RAM, 2 Rayon threads): `520.96 us`.
+* **T2.4c (Exploration Load):** 2 TCP clients, 14 teleports each, 252 columns generated in `30.875 s` (`19.98 TPS`, `p99 <= 10 ms`, 0 ticks >50 ms, `695.52 us/col` on the fast generator, max RSS `23.05 MB`, `2.94 MiB` increment per player).
+
+### Dimension & Structure Parity (Nov 21 – Nov 28, 2026)
+* **T2.4d — Nether (2026-11-22):**
+  * Seed `12345`: `nether_decorations_and_fluid_ticks_reopen` validated 10 Anvil columns across two quadrants (mushrooms, fire, quartz, glowstone, lava ticks).
+  * Fortress chests verified at `(-67, 60, -489)` and `(516, 53, 274)`; Blaze spawner verified at `(365, 58, -898)`.
+  * 64 fortress columns starting at `(17, -57)` matched both official JARs block-for-block (43 Nextest tests passed).
+* **T2.4e — End (Nov 2026):**
+  * Central island (`-8..=7` chunks, seed `12345`, 16,777,216 blocks): SHA-256 `38c6ef0c9cc838cbd5180fc4d8adac189baa4b854b33eb07105e7ae27536001b`, matching both official JARs.
+  * 17 End crystals, obsidian spikes, arrival platform, and Ender Dragon entity (type 63) verified in Anvil and over TCP.
+* **T2.4b-1 — Overworld Base Population (2026-11-23):**
+  * Chunk `(-2, -3)` (seed `12345`, 4 columns, 262,144 block states): bit-exact parity with 1.8.9 JAR across both load orders, including chest loot, spawners, and enchanted books.
+* **T2.4b-2 — Strongholds & Mineshafts (Nov 24–26, 2026):**
+  * Seed `12345`: stronghold `(-44, 59)` and mineshaft `(-31, -32)` matched 1.8.9 server NBT (`SHA-1 b58b2ceb36e01bcd8dbf49c8fb66c55a9f0676cd`) tag-for-tag.
+  * 128 seeds verified for library chests and minecart loot; `data/Stronghold.dat` and `data/Mineshaft.dat` persisted without duplication on reopen (77 Nextest tests passed).
+* **T2.4b-3 — Temples, Witch Huts & Ocean Monuments (2026-11-27):**
+  * Desert pyramid at `(-191, -493)` (seed `12345`), witch hut, and ocean monument verified against official vectors (`Temple.dat`, `Monument.dat`, witch, and 3 Elder Guardians) (81 Nextest tests passed).
+* **T2.4b-4 — Villages, Passive Mobs & Surface Weather (2026-11-27):**
+  * Villages (`Village.dat`), blacksmith loot, villager professions, initial passive animal groups, and snow/ice passes verified for seeds `12345` and `-9581`.
+  * Network load test (`exploration_load.py`, 2 clients, 3 worlds, 252 columns): `20.00 TPS`, `p99 <= 1 ms`, 0 tick overruns, max RSS `147 MiB`, cold generation mean `12.70 ms/col` (88 Nextest tests passed, 13 TCP).
+* **T2.4b-1b & T2.4f — Population Optimization & Far Horizon (Nov 24–28, 2026):**
+  * Lit column delivery (`lit_view.py`, seed `4862413858852300341`): radius 4 (81 cols) dropped from `2,004.2 ms` to `145.9 ms`; radius 6 (169 cols) dropped from `4,204.2 ms` to `290.9 ms`.
+  * Cold generation of 144 columns (`cold_population_timing`, i3-1005G1 release without LTO): dropped from `35.530 ms/col` to a median of `1.812 ms/col` (without structures) and `3.058 ms/col` (with full scheduler). Remaining target: `< 1.2 ms/col`.
+  * Far-horizon TCP test (`T2.4f`, `horizon_view_distance: 64`): delivered columns at 63 and 64 chunks, excluded 65, and unloaded properly on teleport (`15.38 MB` RSS, 0 ticks >50 ms).
+
+### Phase 3 — Thread-per-Core Runtime (Nov 28 – Nov 29, 2026)
+* **T3.1 — Core Affinity & SPSC Queues (2026-11-28):**
+  * Criterion (10,000 batches of 48 actions): `2.48 us` per batch (`2.40–2.57 us`) and **0 heap allocations** after warm-up (96 Nextest tests, 15 TCP).
+* **T3.2 — Connection Dispatch (2026-11-29):**
+  * Load test with 12 clients (300 stats requests each): `17.10 s` (341 ticks), `p99 <= 5 ms`, 0 ticks >50 ms.
+  * Criterion TCP connect + status + ping latency: `1.009 ms` (no regression vs. `0.997 ms` baseline).
+  * Instrumented run recorded `42,858` allocations on the world thread across 384 ticks (scheduled for cleanup) (97 Nextest tests, 17 TCP).
+* **T3.3 — Deterministic 4-Stage Pipeline & 7-Tier Elastic Room (2026-11-29):**
+  * Structured `Room::run` (`src/sim/tick.rs`) into `Ingress -> Core -> Game -> Egress`, pinned room workers to non-I/O CPU cores (`src/sim/scheduler.rs`), and implemented the 7-tier progressive ladder (`Tier` 0–6 with 10% hysteresis, BVH spatial indexing, distance-adaptive cadence, and bounded per-cell FIFO action budgets in `src/sim/elastic.rs`).
+  * Added unit and load tests (`src/sim/elastic_tests.rs`, `src/sim/room_load_tests.rs`), TCP load harness (`FONTS EXTRAS/tests/elastic_room.py`), and Java packet reference (`FONTS EXTRAS/tools/RoomPacketReference.java`).
+  * Verification (`stable-x86_64-pc-windows-gnu`): `cargo check --workspace --locked` and `cargo clippy --workspace -- -D warnings` passed with 0 errors/warnings; `cargo test --workspace --locked` passed all 105 active tests (92 unit, 2 biomes, 3 entities, 1 repository, 7 terrain_parity; 4 ignored).
+  * Release load test (`ten_thousand_players_through_room_pipeline` with `--release --ignored`): 10,000 local sessions across 120 ticks recorded `p50 5.9042 ms`, `p95 8.814 ms`, `p99 10.6269 ms`, and `0` tick overruns (`> 50 ms`).

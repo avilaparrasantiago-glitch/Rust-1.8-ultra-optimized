@@ -198,7 +198,7 @@ impl Generation {
 
     #[cfg(test)]
     fn collect(&mut self, cache: &mut Template, entities: &mut EntityArena) {
-        self.collect_ready(cache, entities, None);
+        self.collect_ready(cache, entities, None, true);
     }
 
     pub(super) fn collect_ready(
@@ -206,6 +206,7 @@ impl Generation {
         cache: &mut Template,
         entities: &mut EntityArena,
         mut horizon: Option<&mut super::horizon::Horizon>,
+        spawn_passive: bool,
     ) {
         while let Ok((pos, col)) = self.ready.try_recv() {
             let distant = self.distant.remove(&pos);
@@ -225,7 +226,7 @@ impl Generation {
                             continue;
                         }
                     };
-                    if !mobs.is_empty() && !cache.columns.contains_key(&pos) {
+                    if spawn_passive && !mobs.is_empty() && !cache.columns.contains_key(&pos) {
                         self.mobs.insert(
                             pos,
                             mobs.into_iter()
@@ -313,7 +314,7 @@ mod tests {
             let until = Instant::now() + std::time::Duration::from_secs(10);
             while !queue.pending.is_empty() {
                 assert!(Instant::now() < until);
-                queue.collect_ready(cache, entities, Some(horizon));
+                queue.collect_ready(cache, entities, Some(horizon), true);
                 std::thread::yield_now();
             }
         };

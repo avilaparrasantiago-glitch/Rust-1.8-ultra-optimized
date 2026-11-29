@@ -314,7 +314,7 @@ fn run(room: &mut Room, i: usize, line: &str) -> io::Result<Option<String>> {
                 p.mode = mode;
                 p.flying = mode == 3;
                 p.send(p::game_state(3, f32::from(mode)));
-                p.send(p::abilities(mode, p.flying));
+                p.send(p.abilities());
             }
         }
         "xp" => {

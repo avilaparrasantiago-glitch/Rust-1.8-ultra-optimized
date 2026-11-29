@@ -358,6 +358,7 @@ pub struct World {
     pub template: Arc<Template>,
     pub edits: Arc<crate::anvil::Edits>,
     pub(crate) generated: Template,
+    pub(crate) block_revision: u64,
 }
 impl World {
     pub fn new(name: String, template: Arc<Template>) -> Self {
@@ -365,6 +366,7 @@ impl World {
             name,
             template,
             edits: Arc::default(),
+            block_revision: 0,
             generated: Template {
                 spawn_hint: None,
                 columns: BTreeMap::new(),
@@ -393,6 +395,7 @@ impl World {
         if !self.contains(col) {
             return Err(invalid("outside arena"));
         }
+        self.block_revision = self.block_revision.wrapping_add(1);
         let original = self.base(p);
         let edits = Arc::make_mut(&mut self.edits);
         if original == state {

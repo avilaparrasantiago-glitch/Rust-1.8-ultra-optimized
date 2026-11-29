@@ -55,16 +55,6 @@ impl View {
     }
 }
 
-pub(super) fn interval(d2: f64) -> u64 {
-    if d2 < 16. * 16. {
-        1
-    } else if d2 < 48. * 48. {
-        2
-    } else {
-        4
-    }
-}
-
 pub(super) type Seen = HashMap<EntityId, ([i32; 3], Packet)>;
 
 pub(super) fn empty_seen() -> Seen {
@@ -138,6 +128,7 @@ pub(super) fn broadcast(
     arena: &EntityArena,
     grid: &HashMap<ColumnPos, Vec<usize>>,
     players: &mut [Player],
+    tier: super::elastic::Tier,
 ) {
     for player in players.iter_mut() {
         let mut seen = std::mem::take(&mut player.seen_entities);
@@ -170,7 +161,7 @@ pub(super) fn broadcast(
                         continue;
                     }
                     let d2 = distance(player.pos, entity.position);
-                    if !tick.is_multiple_of(interval(d2)) {
+                    if !tier.due(tick, d2) {
                         continue;
                     }
                     let height = match entity.kind {
@@ -241,7 +232,8 @@ mod tests {
         assert!(!camera.visible(&world, eye, [0.5, 4., 24.5], 1.8));
         world.set((0, 5, 12), 0).unwrap();
         assert!(camera.visible(&world, eye, [0.5, 4., 24.5], 1.8));
-        assert_eq!([interval(225.), interval(256.), interval(2304.)], [1, 2, 4]);
+        let tier = super::super::elastic::Tier::default();
+        assert!(tier.due(1, 225.) && tier.due(2, 256.) && tier.due(4, 2304.));
     }
 
     #[test]
@@ -312,7 +304,7 @@ mod tests {
             age: 0,
         };
         let id = arena.insert(orb).unwrap();
-        broadcast(&world, 0, &arena, &grid, &mut players);
+        broadcast(&world, 0, &arena, &grid, &mut players, Default::default());
         let first = receivers[0].try_recv().unwrap();
         assert_eq!(
             first.body(),
@@ -326,7 +318,7 @@ mod tests {
         );
         arena.tick();
         players[1].loaded.clear();
-        broadcast(&world, 0, &arena, &grid, &mut players);
+        broadcast(&world, 0, &arena, &grid, &mut players, Default::default());
         assert_eq!(receivers[0].try_recv().unwrap().body()[0], 0x18);
         assert_eq!(
             receivers[1].try_recv().unwrap().body(),
@@ -334,7 +326,7 @@ mod tests {
         );
         arena.remove(id);
         arena.insert(orb).unwrap();
-        broadcast(&world, 0, &arena, &grid, &mut players);
+        broadcast(&world, 0, &arena, &grid, &mut players, Default::default());
         assert_eq!(receivers[0].try_recv().unwrap().body()[0], 0x13);
         assert_eq!(receivers[0].try_recv().unwrap().body(), first.body());
         assert!(receivers[2].try_recv().is_err());

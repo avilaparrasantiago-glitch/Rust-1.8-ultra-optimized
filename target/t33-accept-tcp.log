@@ -1,0 +1,22 @@
+test_connections_rotate_across_io_workers (__main__.PlayTests) ... ok
+test_dimension_transfer_and_return (__main__.PlayTests) ... ok
+test_duplicate_login_across_io_workers (__main__.PlayTests) ... ok
+test_end_before_decoration_keeps_its_generator (__main__.PlayTests) ... ok
+test_end_crystal_pillar_reopens (__main__.PlayTests) ... ok
+test_explore_edit_and_reopen (__main__.PlayTests) ... ok
+test_eye_of_ender_launch (__main__.PlayTests) ... ok
+test_nether_fortress_is_served_to_players (__main__.PlayTests) ... ok
+test_normal_terrain_login_and_surface (__main__.PlayTests) ... ok
+test_personal_spectator_flight (__main__.PlayTests) ... ok
+test_pvp_orb_moves_and_grants_xp_once (__main__.PlayTests) ... ok
+test_queue_promotion (__main__.PlayTests) ... ok
+test_read_only_horizon_at_1024_blocks (__main__.PlayTests) ... ok
+test_signed_forwarding_and_replay (__main__.PlayTests) ... ok
+test_survival_block_drop_and_pickup (__main__.PlayTests) ... ok
+test_turning_reveals_distant_player (__main__.PlayTests) ... ok
+test_two_players_and_world_transfer (__main__.PlayTests) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 93.379s
+
+OK

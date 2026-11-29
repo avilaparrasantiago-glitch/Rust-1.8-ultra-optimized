@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on build directory
+   Compiling syrust-engine v0.1.0 (C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 57s
+     Running unittests src\lib.rs (target\debug\build\syrust-engine/2587ae4ab246421f\out\syrust_engine-2587ae4ab246421f.exe)
+
+running 1 test
+test engine::room_load_tests::ten_thousand_players_through_room_pipeline has been running for over 60 seconds
+10000 local sessions, 120 ticks: p50 102.4596ms, p95 2.449146s, p99 2.5185218s, overruns 120
+test engine::room_load_tests::ten_thousand_players_through_room_pipeline ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 95 filtered out; finished in 88.06s
+

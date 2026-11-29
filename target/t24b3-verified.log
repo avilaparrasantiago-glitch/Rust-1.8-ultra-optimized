@@ -1,0 +1,88 @@
+   Compiling syrust-engine v0.1.0 (C:\Users\Santiago avila parra\Documents\ChatGPT\rust 1.8\Rust-1.8-ultra-optimized)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 55.88s
+────────────
+ Nextest run ID ee9fabd2-45f7-4986-9ee4-1f31c7ab6294 with nextest profile: default
+    Starting 81 tests across 6 binaries (3 tests skipped)
+        PASS [   0.218s] ( 1/81) syrust-engine anvil::structures::tests::portal_reference_is_not_restored_by_the_vanilla_loader
+        PASS [   0.131s] ( 2/81) syrust-engine anvil::structures::tests::starts_across_region_edges_survive_reopening
+        PASS [   0.098s] ( 3/81) syrust-engine arena::tests::section_wire_bytes_match_all_palette_widths
+        PASS [   0.137s] ( 4/81) syrust-engine config::tests::terrain_defaults_preserve_existing_configurations
+        PASS [   0.637s] ( 5/81) syrust-engine anvil::spawner_tests::fortress_spawner_survives_region_and_arena_roundtrip
+        PASS [   0.116s] ( 6/81) syrust-engine engine::drops::tests::full_inventory_leaves_drop_available_to_another_player
+        PASS [   0.117s] ( 7/81) syrust-engine engine::entity_visibility::tests::distant_entities_respect_view_and_walls
+        PASS [   0.132s] ( 8/81) syrust-engine engine::entity_visibility::tests::object_and_mob_packet_vectors
+        PASS [   0.130s] ( 9/81) syrust-engine engine::entity_visibility::tests::shares_spawns_moves_and_destroys_before_slot_reuse
+        PASS [   0.183s] (10/81) syrust-engine engine::generation::tests::abandoned_work_is_bounded_discarded_and_retryable
+        PASS [   1.310s] (11/81) syrust-engine anvil::spawner_tests::nether_chests_and_population_reopen_in_both_quadrants
+        PASS [   0.611s] (12/81) syrust-engine overworld::decoration::biomes::tests::official_big_oak_reuses_its_height
+        PASS [   1.273s] (13/81) syrust-engine engine::generation::tests::returning_to_same_coordinates_cannot_publish_other_dimensions_work
+        PASS [   0.145s] (14/81) syrust-engine overworld::decoration::plants::tests::official_plant_generators_on_negative_seam
+        PASS [   1.380s] (15/81) syrust-engine overworld::decoration::biomes::tests::ice_spikes_and_paths_across_negative_seams
+        PASS [   0.108s] (16/81) syrust-engine overworld::decoration::tests::official_sand_clay_gravel_after_ores
+        PASS [   0.107s] (17/81) syrust-engine overworld::dungeons::tests::official_dungeon_blocks_and_tiles
+        PASS [   3.875s] (18/81) syrust-engine anvil::spawner_tests::nether_decorations_and_fluid_ticks_reopen
+        PASS [   3.905s] (19/81) syrust-engine overworld::dungeons::tests::official_features_with_loaded_negative_neighbors
+        PASS [   4.263s] (20/81) syrust-engine overworld::dungeons::tests::official_population_with_loaded_negative_neighbors
+        PASS [   0.142s] (21/81) syrust-engine overworld::fortress::tests::official_fortress_piece_layouts
+        PASS [   0.106s] (22/81) syrust-engine overworld::lakes::tests::official_lakes_across_four_chunks
+        PASS [   0.096s] (23/81) syrust-engine overworld::lakes::tests::official_population_stream_at_decorator
+        PASS [   0.345s] (24/81) syrust-engine overworld::mineshaft::tests::full_mine_matches_server_across_population_windows
+        PASS [   0.112s] (25/81) syrust-engine overworld::mineshaft::tests::mine_corridors_match_official_clipped_population
+        PASS [   0.166s] (26/81) syrust-engine overworld::mineshaft::tests::mine_room_matches_server_after_clipped_passes
+        PASS [   0.120s] (27/81) syrust-engine overworld::mineshaft::tests::verified_mine_starts_have_bounded_nonoverlapping_children
+        PASS [   0.101s] (28/81) syrust-engine overworld::nether_population::tests::hidden_spring_requires_five_rock_neighbors
+        PASS [   0.142s] (29/81) syrust-engine overworld::noise::tests::official_octave_arrays
+        PASS [   0.661s] (30/81) syrust-engine overworld::ores::tests::official_default_ore_phase
+        PASS [   5.217s] (31/81) syrust-engine overworld::fortress::tests::fortress_spawn_bounds_from_official_piece_boxes
+        PASS [   0.474s] (32/81) syrust-engine overworld::populated::tests::batched_primers_match_individual_negative_columns
+        PASS [   0.816s] (33/81) syrust-engine overworld::ores::tests::official_ores_in_loaded_neighbors
+        PASS [   0.072s] (34/81) syrust-engine overworld::populated::tests::cached_queries_follow_updates_and_column_limits
+        PASS [   3.446s] (35/81) syrust-engine overworld::fortress::tests::official_fortress_blocks_in_negative_region
+        PASS [   2.590s] (36/81) syrust-engine overworld::populated::tests::loaded_neighbors_and_dungeon_tiles_survive_restart
+        PASS [   3.014s] (37/81) syrust-engine overworld::populated::tests::explored_stronghold_reopens_with_library_portal_and_eye
+        PASS [   0.739s] (38/81) syrust-engine overworld::populated::tests::pyramid_chests_and_trap_survive_reopening
+        PASS [   0.163s] (39/81) syrust-engine overworld::populated::tests::replay_discards_stale_tile_and_tick_when_final_id_matches
+        PASS [   3.956s] (40/81) syrust-engine overworld::populated::tests::generated_structure_mobs_survive_anvil_reopening
+        PASS [   0.125s] (41/81) syrust-engine overworld::provider::tests::density_matches_official_doubles
+        PASS [   0.138s] (42/81) syrust-engine overworld::reference_layout::official_mine_layout
+        PASS [   0.200s] (43/81) syrust-engine overworld::reference_layout::official_stronghold_layout
+        PASS [   2.240s] (44/81) syrust-engine overworld::populated::tests::mined_corridors_reopen_with_the_same_cart_and_spawner
+        PASS [   2.300s] (45/81) syrust-engine overworld::scattered_fixtures::official_jungle_hut_and_monument_population
+        PASS [   0.077s] (46/81) syrust-engine overworld::spikes::tests::official_spike_across_chunk_edges_and_rejected_footprints
+        PASS [   0.838s] (47/81) syrust-engine overworld::stronghold::placement::tests::official_entire_stronghold_with_inventories
+        PASS [   3.309s] (48/81) syrust-engine overworld::spikes::tests::official_decorated_end_island
+        PASS [   0.701s] (49/81) syrust-engine overworld::stronghold::portal::tests::clipped_portal_rooms_match_official_states_and_rng
+        PASS [   0.102s] (50/81) syrust-engine overworld::structure_fixtures::tests::inventories_and_next_draw_match_server
+        PASS [   0.066s] (51/81) syrust-engine overworld::structure_fixtures::tests::java_seed_zero_uses_twelve_floats_for_the_frames
+        PASS [   0.078s] (52/81) syrust-engine overworld::structure_fixtures::tests::loot_is_slotted_and_spawners_use_legacy_ids
+        PASS [   0.514s] (53/81) syrust-engine overworld::stronghold::tests::every_ring_start_contains_a_portal_and_attracts_an_eye
+        PASS [   0.244s] (54/81) syrust-engine overworld::temple::scattered_start_tests::official_structure_starts_survive_reopening
+        PASS [   0.095s] (55/81) syrust-engine overworld::tests::cubiomes_mineshaft_starts
+        PASS [   0.106s] (56/81) syrust-engine overworld::tests::cubiomes_structure_candidates
+        PASS [   0.094s] (57/81) syrust-engine overworld::tests::official_land_layers
+        PASS [   0.098s] (58/81) syrust-engine overworld::tests::official_population_seeds
+        PASS [   1.253s] (59/81) syrust-engine overworld::temple::tests::four_official_desert_pyramids_after_structure_placement
+        PASS [   0.521s] (60/81) syrust-engine persistence::tests::adoption_preserves_legacy_deltas_and_rejects_another_seed
+        PASS [   0.116s] (61/81) syrust-engine profiles::tests::opens_default_database_in_directory_with_url_characters
+        PASS [   0.103s] (62/81) syrust-engine terrain::population::tests::canopy_vein_and_ruin_continue_across_negative_chunk_edges
+        PASS [   0.089s] (63/81) syrust-engine terrain::tests::generated_blocks_follow_surface_across_negative_chunk_seams
+        PASS [   0.168s] (64/81) syrust-engine terrain::tests::seed_and_load_order
+        PASS [   0.111s] (65/81) syrust-engine terrain::tests::underground_population_and_dry_spawn
+        PASS [   2.056s] (66/81) syrust-engine overworld::tests::official_viable_structure_starts
+        PASS [   7.695s] (67/81) syrust-engine overworld::populated::tests::underground_population_on_official_carved_neighbors
+        PASS [   0.066s] (68/81) syrust-engine::entities cached_column_packet_needs_no_new_allocation
+        PASS [   0.510s] (69/81) syrust-engine::biomes both_scales_with_signed_and_high_bit_seeds
+        PASS [   0.062s] (70/81) syrust-engine::entities reuses_slots_without_reusing_handles_or_invalidating_the_moved_entity
+        PASS [   0.065s] (71/81) syrust-engine::entities tick_advances_entities_across_columns_without_allocating_after_warmup
+        PASS [   0.412s] (72/81) syrust-engine::repository git_keeps_project_files_and_ignores_local_artifacts
+        PASS [   0.294s] (73/81) syrust-engine::terrain_parity official_carved_primers
+        PASS [   0.902s] (74/81) syrust-engine::terrain_parity official_biome_surfaces
+        PASS [   0.296s] (75/81) syrust-engine::terrain_parity official_dimension_primers
+        PASS [   0.229s] (76/81) syrust-engine::terrain_parity official_nether_surface_and_caves
+        PASS [   0.282s] (77/81) syrust-engine::terrain_parity official_overworld_primers
+        PASS [   0.191s] (78/81) syrust-engine::terrain_parity official_stronghold_starts
+        PASS [   6.056s] (79/81) syrust-engine::biomes official_default_biome_vector
+        PASS [  25.806s] (80/81) syrust-engine overworld::decoration::biomes::tests::official_biome_decorators
+        PASS [   5.487s] (81/81) syrust-engine::terrain_parity official_spawn_search
+────────────
+     Summary [  27.978s] 81 tests run: 81 passed, 3 skipped

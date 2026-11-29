@@ -1,0 +1,5 @@
+[v1]
+"flamegraph 0.6.15 (registry+https://github.com/rust-lang/crates.io-index)" = [
+    "cargo-flamegraph.exe",
+    "flamegraph.exe",
+]

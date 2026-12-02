@@ -3,8 +3,8 @@ pub use spikes::{EndSpike, SpikeGenerator};
 
 use crate::world::anvil;
 use crate::world::arena::{Column, Section};
-use crate::world::nether::interpolate_density;
-use crate::world::overworld::{JavaRandom, Octaves, column};
+use crate::world::generation::interpolate_density;
+use crate::world::generation::{JavaRandom, Octaves, pack};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -49,7 +49,7 @@ impl ChunkProviderEnd {
         for spike in self.spikes() {
             spike.write_column(cx, cz, &mut blocks);
         }
-        let mut col = column::pack(&blocks, [9; 256]);
+        let mut col = pack(&blocks, [9; 256]);
         col.skylight = false;
         // A ground-up 0x21 with mask zero means unload to a protocol 47 client.
         if col.sections.is_empty() {

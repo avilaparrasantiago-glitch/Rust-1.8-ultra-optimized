@@ -1,6 +1,7 @@
 pub mod anvil;
 pub mod arena;
 pub mod end;
+mod generation;
 pub mod legacy_terrain;
 pub mod nether;
 pub mod overworld;

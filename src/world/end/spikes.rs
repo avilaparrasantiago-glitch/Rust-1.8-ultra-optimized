@@ -1,4 +1,4 @@
-use crate::world::overworld::JavaRandom;
+use crate::world::generation::JavaRandom;
 use std::collections::HashMap;
 
 /// Result of WorldGenSpikes after checking the complete footprint on the existing terrain.

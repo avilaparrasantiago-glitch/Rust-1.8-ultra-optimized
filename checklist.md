@@ -86,6 +86,9 @@
 - [x] Split `src/engine.rs` into `src/sim/room.rs`, `src/sim/world_manager.rs`, `src/sim/combat.rs`
 - [x] Extracted ChunkProviderHell and ChunkProviderEnd from `overworld/dimensions.rs` into `world/nether/` and `world/end/`
 - [x] Cleaned `FONTS EXTRAS/` of compiled artifacts; updated `.gitignore`
+- [x] Define the server workspace and isolate generator primitives shared across dimensions.
+- [x] Separate room actions, chunk streaming, player experience, population decoration, neighborhood access, journal persistence and Anvil entity serialization.
+- [x] Cover source and fixture tracking under `FONTS EXTRAS/target/` in the repository regression test.
 - [x] `cargo check --workspace --locked`: 0 errors
 - [x] `cargo clippy --workspace -- -D warnings`: 0 errors, 0 warnings
 - [x] `cargo test --workspace --locked`: 105 passed, 4 ignored, 0 failed

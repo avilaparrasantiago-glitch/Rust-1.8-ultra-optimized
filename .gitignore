@@ -22,7 +22,9 @@ __pycache__/
 # Referencias y vectores necesarios para la compilación del motor
 !/FONTS EXTRAS/
 !/FONTS EXTRAS/**
-/FONTS EXTRAS/**/target/
+/FONTS EXTRAS/target/debug/
+/FONTS EXTRAS/target/release/
+/FONTS EXTRAS/target/gnu/
 /FONTS EXTRAS/**/*.log
 /FONTS EXTRAS/**/__pycache__/
 /FONTS EXTRAS/**/*.pyc

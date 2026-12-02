@@ -4,7 +4,7 @@ SyRust is an independent Rust project. Use only the Minecraft references supplie
 
 ### Local references and the published repository
 
-Keep Java sources, compiled classes, JARs and other JVM reference artifacts under the versioned directory `FONTS EXTRAS/`. Store comparison tools written in languages outside the project stack there as well. Keep engine inputs in their normal project paths. Before publishing, verify that JVM reference files in the Git index are confined to `FONTS EXTRAS/`.
+Keep Java sources, verification scripts and parity vectors under `FONTS EXTRAS/`, including the historical reference directories under `FONTS EXTRAS/target/`. Git ignores compiled classes, JARs, logs, Python bytecode and Rust build outputs. The shared LAN helper is `FONTS EXTRAS/data/lan/lan.py`.
 
 Track [checklist.md](checklist.md) in Git. When a roadmap task or its status changes, update the checklist in the same commit as [ROADMAP.md](ROADMAP.md) so GitHub shows the same status in both documents.
 
@@ -18,6 +18,12 @@ The game server engine in `src/` is organized into six decoupled domain modules,
 - `src/commands/` (`mod.rs`, `selector.rs`): Command registry, execution, and `@a`/`@p`/`@r`/`@e` target selectors.
 - `src/scripting/` (`mod.rs`): Sandboxed Luau runtime and hot-reload.
 - `src/infra/` (`mod.rs`, `config.rs`, `identity.rs`, `mesh.rs`, `metrics.rs`, `profiles.rs`): Configuration, HMAC identity forwarding, NATS/Redis mesh, telemetry metrics, and SQLx player profiles.
+
+The workspace currently has one member, the root server package. All three dimensions share the Java random generator, octave noise, carvers and column packing in `world/generation/`. The Nether and End providers also use its density interpolation. Overworld population separates decoration, neighborhood access and journal persistence under `world/overworld/populated/`. Anvil writes entity NBT in `world/anvil/entities.rs`. The simulation restores mobs and crystals into its arena in `sim/entities/saved.rs`.
+
+The room tick calls player actions and chunk streaming through the implementations in `sim/room/actions.rs` and `sim/room/streaming.rs`. Player experience calculations and packets live in `sim/experience.rs`.
+
+The listener calls the `SessionHost` interface for authentication, profile admission and transport counters. The mesh calls `MeshHost` for chat and heartbeat data. The simulator implements both interfaces, and the command registry implements the room's command interface. Rust resolves these calls statically. The protocol layer can compile its packet and lane code independently of room state.
 
 You are tasked with architecting and advancing SyRust, a next-generation Minecraft 1.8.8 / 1.8.9 (Protocol 47) server engine and distributed network ecosystem written in Rust with strategic low-level native integrations. The foundational network stack, chunk packet lightweight bitmask optimizations, dynamic spawn calculation, persistent seed, and basic command/chat routing are already established.
 

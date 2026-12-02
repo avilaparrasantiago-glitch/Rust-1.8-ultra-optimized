@@ -117,7 +117,7 @@ impl Generation {
                                     return Some(GeneratedColumn::Horizon(packet));
                                 }
                                 let mobs = if population.is_some() {
-                                    match crate::world::anvil::population_entities(&col) {
+                                    match super::entities::saved::population_entities(&col) {
                                         Ok(mobs) => mobs,
                                         Err(error) => {
                                             eprintln!(

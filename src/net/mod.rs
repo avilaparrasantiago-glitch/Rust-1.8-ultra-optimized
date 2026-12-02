@@ -1,10 +1,11 @@
 pub mod dispatch;
+pub mod host;
 pub mod input;
 pub mod lanes;
 pub mod packets;
 pub mod wire;
 pub use wire::{Packet, WriteWire, invalid};
-use crate::{ sim::{Manager, Player}, infra::identity::{self, Forwarding, Identity} };
+use host::{Admission, AdmissionError, Identity, SessionHost};
 use packets as p;
 use wire::Cursor;
 use bytes::{BufMut, Bytes};
@@ -98,20 +99,20 @@ impl Workers {
     }
 }
 
-struct Network {
-    profiles: Arc<crate::infra::profiles::Profiles>,
-    manager: Arc<Manager>,
+struct Network<H: SessionHost> {
+    profiles: Arc<H::Profiles>,
+    manager: Arc<H>,
     workers: Arc<Workers>,
     gate: Arc<Semaphore>,
     queue: Arc<Semaphore>,
-    forward: Option<Forwarding>,
+    forward: Option<H::Forwarding>,
     ids: Mutex<HashSet<Uuid>>,
 }
-struct Login<'a> {
-    net: &'a Network,
+struct Login<'a, H: SessionHost> {
+    net: &'a Network<H>,
     uuid: Uuid,
 }
-impl Drop for Login<'_> {
+impl<H: SessionHost> Drop for Login<'_, H> {
     fn drop(&mut self) {
         self.net
             .ids
@@ -120,27 +121,23 @@ impl Drop for Login<'_> {
             .remove(&self.uuid);
     }
 }
-struct Online(Arc<Manager>);
-impl Drop for Online {
+struct Online<H: SessionHost>(Arc<H>);
+impl<H: SessionHost> Drop for Online<H> {
     fn drop(&mut self) {
-        self.0.metrics.players.fetch_sub(1, Relaxed);
+        self.0.counters().players.fetch_sub(1, Relaxed);
     }
 }
 
-pub async fn serve(
-    manager: Arc<Manager>,
-    profiles: Arc<crate::infra::profiles::Profiles>,
-    forward: Option<Forwarding>,
+pub async fn serve<H: SessionHost>(
+    manager: Arc<H>,
+    profiles: Arc<H::Profiles>,
+    forward: Option<H::Forwarding>,
 ) -> io::Result<()> {
     #[cfg(target_os = "linux")]
-    let listener = TcpListener::bind(manager.cfg.listen)?;
+    let listener = TcpListener::bind(manager.listen_address())?;
     #[cfg(not(target_os = "linux"))]
-    let listener = TcpListener::bind(manager.cfg.listen).await?;
-    let metrics_listener = tokio::net::TcpListener::bind(manager.cfg.metrics).await?;
-    tokio::task::spawn_local(crate::infra::metrics::serve(
-        metrics_listener,
-        manager.metrics.clone(),
-    ));
+    let listener = TcpListener::bind(manager.listen_address()).await?;
+    manager.start_metrics().await?;
     let n = std::thread::available_parallelism().map_or(1, |v| (v.get() / 3).clamp(1, 16));
     let workers = Arc::new(Workers {
         pool: rayon::ThreadPoolBuilder::new()
@@ -152,7 +149,7 @@ pub async fn serve(
     });
     let net = Arc::new(Network {
         profiles,
-        gate: Arc::new(Semaphore::new(manager.cfg.max_players)),
+        gate: Arc::new(Semaphore::new(manager.max_players())),
         queue: Arc::new(Semaphore::new(1024)),
         manager,
         workers,
@@ -161,7 +158,7 @@ pub async fn serve(
     });
     let handshakes = Arc::new(Semaphore::new(512));
     let mut dispatch = dispatch::Dispatch::start(&net).await?;
-    eprintln!("SyRust Protocol 47 listening on {}", net.manager.cfg.listen);
+    eprintln!("SyRust Protocol 47 listening on {}", net.manager.listen_address());
     loop {
         let (stream, peer) = listener.accept().await?;
         let Ok(permit) = handshakes.clone().try_acquire_owned() else {
@@ -225,10 +222,10 @@ async fn read_frames(
 async fn next(rx: &mut mpsc::Receiver<Bytes>) -> io::Result<Bytes> {
     rx.recv().await.ok_or(io::ErrorKind::UnexpectedEof.into())
 }
-async fn handshake(
+async fn handshake<H: SessionHost>(
     sock: &Socket,
     rx: &mut mpsc::Receiver<Bytes>,
-    net: &Network,
+    net: &Network<H>,
     ip: IpAddr,
 ) -> io::Result<Option<Identity>> {
     let b = next(rx).await?;
@@ -248,8 +245,7 @@ async fn handshake(
             return Err(invalid("expected status request"));
         }
         r.end()?;
-        let cfg = &net.manager.cfg;
-        let reply = serde_json::json!({"version":{"name":"SyRust 1.8.8-1.8.9","protocol":47},"players":{"max":cfg.max_players,"online":net.manager.metrics.players.load(Relaxed)},"description":{"text":cfg.motd}});
+        let reply = serde_json::json!({"version":{"name":"SyRust 1.8.8-1.8.9","protocol":47},"players":{"max":net.manager.max_players(),"online":net.manager.counters().players.load(Relaxed)},"description":{"text":net.manager.motd()}});
         sock.send(Packet::new(0, |w| w.string(&reply.to_string())), None)
             .await?;
         let b = next(rx).await?;
@@ -278,19 +274,13 @@ async fn handshake(
     }
     let name = r.text(16)?;
     r.end()?;
-    if !identity::username(name) {
-        return Err(invalid("invalid username"));
-    }
-    let identity = match &net.forward {
-        Some(f) => f.verify(host, name)?,
-        None => identity::offline(name, ip),
-    };
+    let identity = H::identify(net.forward.as_ref(), host, name, ip)?;
     Ok(Some(identity))
 }
-async fn session(
+async fn session<H: SessionHost>(
     sock: &Socket,
     mut rx: mpsc::Receiver<Bytes>,
-    net: &Network,
+    net: &Network<H>,
     ip: IpAddr,
     handshake_permit: OwnedSemaphorePermit,
 ) -> io::Result<()> {
@@ -313,7 +303,7 @@ async fn session(
         net,
         uuid: identity.uuid,
     };
-    let threshold = if net.gate.available_permits() < net.manager.cfg.max_players / 4 {
+    let threshold = if net.gate.available_permits() < net.manager.max_players() / 4 {
         512
     } else {
         256
@@ -331,7 +321,7 @@ async fn session(
     drop(handshake_permit);
     let id = net
         .manager
-        .next
+        .next_id()
         .try_update(Relaxed, Relaxed, |id| id.checked_add(1))
         .map_err(|_| invalid("player ID space exhausted"))?;
     let (permit, in_limbo) = match net.gate.clone().try_acquire_owned() {
@@ -371,35 +361,19 @@ async fn session(
     let (actions, inbox) = crate::net::lanes::bounded(96);
     let (out, packets) = crate::net::lanes::bounded(192);
     eprintln!("{} joined from {}", identity.name, identity.ip);
-    let (lease, profile) = match net.profiles.claim(identity.uuid).await {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Profile admission failed: {e}");
-            sock.send(
-                p::disconnect(0x40, "Profile temporarily unavailable"),
-                Some(threshold),
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-    let mut player = Box::new(Player::new(id, identity, inbox, out));
-    player.restore(lease, profile);
-    if let Some(&speed) = net.manager.cfg.spectator_flight_multipliers.get(&player.identity.uuid) {
-        player.mode = 3;
-        player.flying = true;
-        player.spectator_flight_multiplier = speed;
-    }
-    if net
-        .manager
-        .enter(&net.manager.cfg.worlds[0], player, in_limbo)
-        .is_err()
-    {
-        sock.send(p::disconnect(0x40, "Arena admission busy"), Some(threshold))
-            .await?;
+    let admission = Admission { id, identity, inbox, out, in_limbo };
+    if let Err(error) = net.manager.admit(&net.profiles, admission).await {
+        let message = match error {
+            AdmissionError::Profile(e) => {
+                eprintln!("Profile admission failed: {e}");
+                "Profile temporarily unavailable"
+            }
+            AdmissionError::Busy => "Arena admission busy",
+        };
+        sock.send(p::disconnect(0x40, message), Some(threshold)).await?;
         return Ok(());
     }
-    net.manager.metrics.players.fetch_add(1, Relaxed);
+    net.manager.counters().players.fetch_add(1, Relaxed);
     let _online = Online(net.manager.clone());
     let reader = async {
         loop {
@@ -412,7 +386,7 @@ async fn session(
             let payload = wire::unpack(raw, Some(threshold))?;
             let action = input::decode(&payload)?;
             if actions.try_send(action).is_err() {
-                net.manager.metrics.dropped.fetch_add(1, Relaxed);
+                net.manager.counters().dropped.fetch_add(1, Relaxed);
                 return Err(invalid("input queue full"));
             }
         }
@@ -424,7 +398,7 @@ async fn session(
         let mut buf = Vec::with_capacity(16 * 1024);
         loop {
             clock.tick().await;
-            if net.manager.stopping.load(Acquire) {
+            if net.manager.stopping().load(Acquire) {
                 return Ok(());
             }
             while batch.len() < 192 {
@@ -442,11 +416,11 @@ async fn session(
             }
             let (mut items, bytes, logical) = net.workers.batch(batch, buf, threshold).await?;
             net.manager
-                .metrics
+                .counters()
                 .body_bytes
                 .fetch_add(logical as u64, Relaxed);
             net.manager
-                .metrics
+                .counters()
                 .wire_bytes
                 .fetch_add(bytes.len() as u64, Relaxed);
             buf = timeout(Duration::from_secs(5), sock.write(bytes)).await??;

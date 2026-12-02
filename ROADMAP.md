@@ -10,6 +10,8 @@
 
 ## Next Active Block
 
+The post-T3.3 structural follow-up defines the root Cargo workspace, isolates shared dimension generation and separates room input, streaming and population persistence. Verification evidence is recorded in [the changelog](CHANGELOG_AND_BENCHMARKS.md).
+
 > **T4.1 — Anvil and Enchantment Table Windows and Transaction Validation**
 > Implement Anvil and Enchantment Table windows and transaction validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
 >

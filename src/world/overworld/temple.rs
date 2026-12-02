@@ -1,17 +1,8 @@
 mod chests;
 pub(super) mod scattered;
 mod starts;
-use super::{Overworld, StructureGrid};
+use super::{Overworld, StructureGrid, rectangles};
 use std::sync::OnceLock;
-
-pub fn rectangles<const N: usize>(mut bytes: &'static [u8]) -> [&'static [u8]; N] {
-    std::array::from_fn(|_| {
-        let size = usize::from(u16::from_be_bytes([bytes[0], bytes[1]])) * 8;
-        let (shape, rest) = bytes[2..].split_at(size);
-        bytes = rest;
-        shape
-    })
-}
 
 #[cfg(test)]
 mod tests {

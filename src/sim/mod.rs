@@ -3,6 +3,7 @@ pub mod crafting;
 pub mod drops;
 mod elastic;
 pub mod entities;
+mod experience;
 pub mod generation;
 mod horizon;
 pub mod inventory;
@@ -24,3 +25,5 @@ pub(crate) use crate::net::packets as p;
 pub(crate) use crate::world::arena::column;
 pub(crate) use combat::clear_ray;
 pub(crate) use room::{ENTITIES_PER_ROOM, Window, reachable};
+
+mod session_host;

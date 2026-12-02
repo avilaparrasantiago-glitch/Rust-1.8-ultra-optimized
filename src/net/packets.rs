@@ -1,4 +1,4 @@
-use crate::{ world::arena::BlockPos, net::wire::{Packet, WriteWire, invalid} };
+use crate::{ BlockPos, net::wire::{Packet, WriteWire, invalid} };
 use bytes::BufMut;
 use serde_json::{Value, json};
 use std::io;

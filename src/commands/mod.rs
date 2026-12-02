@@ -124,45 +124,6 @@ fn state(args: &[&str]) -> io::Result<u16> {
     }
     Ok((id * 16 + meta) as u16)
 }
-impl Player {
-    pub(crate) fn add_xp(&mut self, points: i32) {
-        self.xp = self.xp.saturating_add(points).max(0);
-        self.send_xp();
-    }
-
-    pub(crate) fn send_xp(&self) {
-        let level = self.level();
-        let progress = ((self.xp as f64 - xp_for_level(level))
-            / (xp_for_level(level + 1) - xp_for_level(level))) as f32;
-        self.send(crate::net::wire::Packet::new(0x1f, |w| {
-            w.put_f32(progress);
-            w.var(level);
-            w.var(self.xp);
-        }));
-    }
-
-    pub fn level(&self) -> i32 {
-        let xp = self.xp as f64;
-        if xp < 352. {
-            ((xp + 9.).sqrt() - 3.).floor() as i32
-        } else if xp < 1507. {
-            ((40.5 + (40.5_f64.powi(2) - 10. * (360. - xp)).sqrt()) / 5.).floor() as i32
-        } else {
-            ((162.5 + (162.5_f64.powi(2) - 18. * (2220. - xp)).sqrt()) / 9.).floor() as i32
-        }
-    }
-}
-fn xp_for_level(l: i32) -> f64 {
-    let l = l as f64;
-    if l <= 16. {
-        l * l + 6. * l
-    } else if l <= 31. {
-        2.5 * l * l - 40.5 * l + 360.
-    } else {
-        4.5 * l * l - 162.5 * l + 2220.
-    }
-}
-
 pub fn execute(room: &mut Room, i: usize, line: &str) -> Option<String> {
     match run(room, i, line) {
         Ok(target) => target,
@@ -557,4 +518,14 @@ pub fn complete(room: &Room, i: usize, text: &str) -> Vec<String> {
     candidates.sort_unstable();
     candidates.truncate(256);
     candidates
+}
+
+
+impl crate::sim::room::RoomCommands for Room {
+    fn execute_command(&mut self, sender: usize, line: &str) -> Option<String> {
+        execute(self, sender, line)
+    }
+    fn complete_command(&self, sender: usize, text: &str) -> Vec<String> {
+        complete(self, sender, text)
+    }
 }

@@ -1,4 +1,4 @@
-use super::{Network, Socket, TcpStream, read_frames, session};
+use super::{host::SessionHost, Network, Socket, TcpStream, read_frames, session};
 use bytes::BytesMut;
 use core_affinity::CoreId;
 use std::{
@@ -24,7 +24,7 @@ pub(super) struct Dispatch {
 }
 
 impl Dispatch {
-    pub async fn start(net: &Arc<Network>) -> io::Result<Self> {
+    pub async fn start<H: SessionHost>(net: &Arc<Network<H>>) -> io::Result<Self> {
         let mut pool = Self {
             senders: Vec::new(),
             threads: Vec::new(),
@@ -67,11 +67,11 @@ impl Drop for Dispatch {
     }
 }
 
-fn run(
+fn run<H: SessionHost>(
     core: CoreId,
     index: usize,
     mut rx: mpsc::Receiver<Connection>,
-    net: Arc<Network>,
+    net: Arc<Network<H>>,
     ready: oneshot::Sender<io::Result<()>>,
 ) {
     if !core_affinity::set_for_current(core) {
@@ -107,7 +107,7 @@ fn run(
                     continue;
                 }
             };
-            net.manager.metrics.io_connections[index].fetch_add(1, Relaxed);
+            net.manager.counters().io_connections[index].fetch_add(1, Relaxed);
             let net = net.clone();
             let mut pending = FrameBuffer::take(&buffers);
             tokio::task::spawn_local(async move {

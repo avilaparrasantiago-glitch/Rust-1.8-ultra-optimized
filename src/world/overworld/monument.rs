@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io};
 mod layout;
 mod rooms;
+mod exterior;
+mod double_rooms;
 use layout::{Kind, Layout, Room};
 const NONE: usize = usize::MAX;
 const ROUGH: u16 = 168 << 4;

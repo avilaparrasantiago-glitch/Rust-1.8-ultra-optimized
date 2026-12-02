@@ -10,7 +10,7 @@ use std::{
 const MAGIC: &[u8] = b"CORAL47\x01";
 const MAX_TEMPLATE: usize = 64 << 20;
 pub type ColumnPos = (i32, i32);
-pub type BlockPos = (i32, u8, i32);
+pub use crate::BlockPos;
 
 pub(crate) fn column(pos: [f64; 3]) -> ColumnPos {
     (pos[0].floor() as i32 >> 4, pos[2].floor() as i32 >> 4)

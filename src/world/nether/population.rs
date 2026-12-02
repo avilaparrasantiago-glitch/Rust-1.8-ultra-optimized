@@ -1,5 +1,5 @@
 use super::{ChunkProviderHell, fortress};
-use crate::world::overworld::JavaRandom;
+use crate::world::generation::JavaRandom;
 use fastnbt::Value;
 use std::collections::BTreeMap;
 

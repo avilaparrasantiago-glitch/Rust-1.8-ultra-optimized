@@ -1,4 +1,4 @@
-use crate::{ world::arena::BlockPos, net::packets::{Stack, unpacked}, net::wire::{Cursor, invalid} };
+use crate::{ BlockPos, net::packets::{Stack, unpacked}, net::wire::{Cursor, invalid} };
 use std::io;
 
 #[derive(Debug)]

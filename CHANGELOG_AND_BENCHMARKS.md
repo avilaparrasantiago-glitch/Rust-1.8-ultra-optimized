@@ -79,3 +79,21 @@ This document archives performance measurements, SHA-256 parity hashes, and test
 - `cargo clippy --workspace -- -D warnings`: 0 errors, 0 warnings
 - `cargo test --workspace --locked`: 92 unit + 2 biomes + 3 entities + 1 repository + 7 terrain_parity = **105 passed, 4 ignored, 0 failed**
 - `protocol47.py` TCP integration: **17 tests in 42.493 s -- OK**
+
+### Post-T3.3 domain boundaries (2026-12-02)
+
+The follow-up on `refactor/domain-organization` starts at `3f00876b`, after the original domain migration was merged into main. The root Cargo workspace contains the server package.
+
+| Previous location | New responsibility and location |
+| --- | --- |
+| `sim/room.rs`, `commands/mod.rs` | Room input and movement in `sim/room/actions.rs`, chunk streaming in `sim/room/streaming.rs`, and player experience in `sim/experience.rs`. |
+| `net/mod.rs`, `infra/mesh.rs` | The listener and mesh retain orchestration. The manager supplies admission, chat and telemetry through the transport and mesh interfaces. Connection-specific integration lives in `sim/session_host.rs`. |
+| `world/overworld/mod.rs`, `carvers.rs`, `noise.rs`, `column.rs`, `temple.rs`, `world/nether/mod.rs` | Shared random, carving, noise, column packing, shape decoding and density interpolation live in `world/generation/`. The Nether fortress start predicate lives in `world/nether/fortress.rs`. Existing public entry points remain available. |
+| `world/anvil/mod.rs` | End crystal NBT encoding lives in `world/anvil/entities.rs`. Simulation entity restoration lives in `sim/entities/saved.rs`. |
+| `world/overworld/populated.rs` | Journal I/O, neighbor access, population decoration, structure tests and batch tests live in separate files under `world/overworld/populated/`. |
+| `world/overworld/monument/rooms.rs` | Exterior placement and double-room placement have dedicated modules alongside the remaining room shapes. |
+| Nether fortress, Overworld mineshaft and biome decoration modules | Existing parity tests moved into each module's adjacent `tests.rs`. |
+
+**Tracked content size.** Summing file sizes with `git ls-tree -r -l` gives 77,876,545 bytes for the repository at T3.3 (`011f029f`) and 60,389,253 bytes at the restored main baseline (`3f00876b`). The earlier cleanup accounts for the 17,487,292-byte net reduction. Within `FONTS EXTRAS/`, tracked contents fell from 76,772,705 to 59,273,709 bytes. All 48 Java sources, 14 binary vectors and seven text vectors have matching paths and Git blob IDs across both revisions. The five historical LAN proxy copies are absent and the shared helper is `data/lan/lan.py`. The follow-up changes Git's ignore rules and regression test so new reference files under the historical `target/` tree are visible.
+
+**Verification on Windows GNU (Rust 1.100.1, nextest 0.9.152).** Cargo check with the locked workspace and Clippy with warnings denied both passed. Nextest ran 105 tests in 72.429 seconds, all passed and four were skipped. These include the allocation checks for entity ticks after warm-up and cached column packets. The TCP suite passed all 17 tests against the freshly built debug server in 59.358 seconds. The GNU runtime required the MinGW bin directory before the Rust toolchain bin directory on PATH. The longest Rust source module contains 593 lines. Full-room allocation profiling and the dense-load validation listed in the roadmap remain open.

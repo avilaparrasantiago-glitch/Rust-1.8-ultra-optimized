@@ -257,7 +257,7 @@ impl Manager {
         let mut entities = EntityArena::with_capacity(ENTITIES_PER_ROOM);
         if population.is_some() {
             for col in template.columns.values() {
-                for mob in crate::world::anvil::population_entities(col)? {
+                for mob in super::entities::saved::population_entities(col)? {
                     if entities.insert(mob).is_err() {
                         break;
                     }
@@ -265,7 +265,7 @@ impl Manager {
             }
         }
         if dimension == 1 && revision == 2 {
-            crate::world::anvil::load_end_crystals(&template, &mut entities)?;
+            super::entities::saved::load_end_crystals(&template, &mut entities)?;
         }
         let live_eyes = population
             .as_ref()
@@ -376,4 +376,17 @@ mod io_affinity_tests {
         assert_eq!(room_core(&cores, 2).id, 5);
         assert_eq!(room_core(&cores[..1], 2).id, 2);
     }
+}
+
+
+impl crate::infra::mesh::MeshHost for Manager {
+    fn node_id(&self) -> uuid::Uuid { self.node_id }
+    fn config(&self) -> &Config { &self.cfg }
+    fn metrics(&self) -> &Metrics { &self.metrics }
+    fn attach_chat(&self, sender: tokio::sync::mpsc::Sender<String>) {
+        let _ = self.mesh.set(sender);
+    }
+    fn announce_chat(&self, text: String) { self.announce(p::text(text)); }
+    fn stopping(&self) -> bool { self.stopping.load(Acquire) }
+    fn world_names(&self) -> Vec<String> { self.names() }
 }

@@ -14,11 +14,7 @@ pub struct Forwarding {
     key: Vec<u8>,
     seen: Mutex<HashMap<Uuid, u64>>,
 }
-pub struct Identity {
-    pub uuid: Uuid,
-    pub name: String,
-    pub ip: IpAddr,
-}
+pub use crate::net::host::Identity;
 pub fn username(s: &str) -> bool {
     (1..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }

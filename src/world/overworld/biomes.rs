@@ -32,6 +32,7 @@ struct Layer {
     other: Option<Arc<Layer>>,
 }
 pub struct Biomes {
+    pub(super) seed: i64,
     quarter: Arc<Layer>,
     blocks: Arc<Layer>,
 }
@@ -141,6 +142,7 @@ impl Biomes {
         Self {
             blocks: make(Voronoi, 10, Some(quarter.clone()), None),
             quarter,
+            seed,
         }
     }
     pub fn quarter(&self, x: i32, z: i32, w: usize, h: usize) -> Vec<i32> {

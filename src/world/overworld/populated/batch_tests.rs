@@ -1,16 +1,17 @@
 use super::*;
 
+#[path = "../../../../benches/overworld/population.rs"]
+mod timings;
+
 #[test]
 #[ignore = "release performance measurement"]
 fn cold_population_timing() -> io::Result<()> {
     let mut genr = Population::open(4862413858852300341, None)?;
-    let start = std::time::Instant::now();
     let batch: Vec<_> = (-6..6).flat_map(|x| (-6..6).map(move |z| (x, z))).collect();
+    let start = std::time::Instant::now();
     let cols = genr.columns(&batch)?;
-    println!(
-        "144 cold columns: {:.3} ms/column",
-        start.elapsed().as_secs_f64() * 1000. / batch.len() as f64
-    );
+    let ms_per_column = start.elapsed().as_secs_f64() * 1000. / batch.len() as f64;
+    println!("144 cold columns: {ms_per_column:.3} ms/column");
     // Outside the timer, compare every packed block state and light plane
     // with the previous implementation on exactly the measured footprint.
     use sha2::{Digest, Sha256};
@@ -33,6 +34,10 @@ fn cold_population_timing() -> io::Result<()> {
     assert_eq!(
         format!("{:x}", digest.finalize()),
         "9b71c95a263204c4af5bb815a8aa847856d6460bcd37ba8a4f06b01ba7db23af"
+    );
+    assert!(
+        ms_per_column < 1.2,
+        "cold population took {ms_per_column:.3} ms/column"
     );
     Ok(())
 }
@@ -109,6 +114,19 @@ fn batched_population_preserves_order_dependent_ore_and_light() -> io::Result<()
     for &pos in &positions {
         reference.populate_owner(pos)?;
     }
+    let mut reordered = Population::open(4862413858852300341, None)?;
+    for (px, pz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        for &(x, z) in &positions {
+            if (x & 1, z & 1) == (px, pz) {
+                reordered.populate_owner((x, z))?;
+            }
+        }
+    }
+    let ore = index([-24, 1, -5]);
+    assert_ne!(
+        reference.raw[&(-2, -1)].states[ore],
+        reordered.raw[&(-2, -1)].states[ore]
+    );
     candidate.columns(&[(0, 0)])?;
     // Grouping these owners by parity replaces this iron ore with stone.
     assert_eq!(
@@ -258,8 +276,7 @@ fn cached_queries_follow_updates_and_column_limits() {
     ] {
         w.set_state([-1, y, -1], id << 4);
         let ray = |y| w.state([-1, y, -1]) >> 4;
-        let top =
-            |f: fn(u16) -> bool| (0..256).rev().find(|&cy| f(ray(cy))).map_or(0, |cy| cy + 1);
+        let top = |f: fn(u16) -> bool| (0..256).rev().find(|&cy| f(ray(cy))).map_or(0, |cy| cy + 1);
         assert_eq!(w.height(-1, -1), top(|id| opacity(id) != 0));
         assert_eq!(w.top_solid_or_liquid(-1, -1), top(surface));
         let mut light = 15u8;
@@ -303,8 +320,7 @@ fn loaded_neighbors_and_dungeon_tiles_survive_restart() -> io::Result<()> {
     generator.populate_owner((-2, -3))?;
     // Start from the JSON+gzip layout of existing revision-3 worlds.
     let path = dir.path().join("0000000000000000.gz");
-    let mut gz =
-        flate2::write::GzEncoder::new(File::create(path)?, flate2::Compression::fast());
+    let mut gz = flate2::write::GzEncoder::new(File::create(path)?, flate2::Compression::fast());
     serde_json::to_writer(&mut gz, generator.records[0].as_ref())?;
     gz.finish()?;
     drop(generator);

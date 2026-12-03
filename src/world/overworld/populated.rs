@@ -16,8 +16,10 @@ use crate::world::anvil::structures::{Family, StructureFile};
 use crate::world::arena::{Column, ColumnPos};
 mod mines;
 mod neighbors;
-mod journal;
+mod raw;
+use raw::{Raw, material_solid, opacity, surface};
 mod decoration;
+mod journal;
 use crossbeam_channel::{Receiver, Sender};
 use fastnbt::Value;
 use flate2::read::GzDecoder;
@@ -36,49 +38,6 @@ use std::{
 
 type Pos = [i32; 3];
 const RAW_CACHE_CAPACITY: usize = 2048;
-fn place_holds(
-    provider: &Overworld,
-    index: &StructureFile,
-    ring: [ColumnPos; 3],
-    (cx, cz): ColumnPos,
-    world: &mut impl DungeonWorld,
-    rng: &mut JavaRandom,
-) -> io::Result<Vec<Vec<u8>>> {
-    let mut changes = Vec::new();
-    for (sx, sz) in ring {
-        if (cx - sx).abs() > 8 || (cz - sz).abs() > 8 {
-            continue;
-        }
-        let loaded = index.get(sx, sz);
-        let temporary;
-        let start = if let Some(start) = loaded {
-            start
-        } else {
-            temporary = provider
-                .stronghold_start_nbt(sx, sz)
-                .ok_or_else(|| io::Error::other("missing stronghold"))?;
-            &temporary
-        };
-        if let Some(Value::IntArray(bb)) = start.get("BB")
-            && bb.len() == 6
-            && (bb[0] > cx * 16 + 23
-                || bb[3] < cx * 16 + 8
-                || bb[2] > cz * 16 + 23
-                || bb[5] < cz * 16 + 8)
-        {
-            if loaded.is_none() {
-                changes.push(fastnbt::to_bytes(start).map_err(io::Error::other)?);
-            }
-            continue;
-        }
-        let mut next = start.clone();
-        super::stronghold::populate_start(&mut next, world, [cx, cz], rng)?;
-        if loaded.is_none() || next != *start {
-            changes.push(fastnbt::to_bytes(&next).map_err(io::Error::other)?);
-        }
-    }
-    Ok(changes)
-}
 fn column([x, _, z]: Pos) -> ColumnPos {
     (x >> 4, z >> 4)
 }
@@ -86,82 +45,6 @@ fn index([x, y, z]: Pos) -> usize {
     ((y << 8) | ((z & 15) << 4) | (x & 15)) as usize
 }
 
-struct Raw {
-    // A conservative mask of sections containing a light source bright enough
-    // to suppress frost. Stale bits after removal only cause an extra search.
-    bright_sections: u16,
-    states: Vec<u16>,
-    biomes: [u8; 256],
-    tiles: BTreeMap<usize, Value>,
-    ticks: BTreeMap<usize, (u16, i32)>,
-    last_used: u64,
-    heightmap: [u8; 256],
-    solid_top: [u8; 256],
-    // One cutoff per light level. Zero denotes an unobstructed level.
-    sky: Box<[[u16; 15]; 256]>,
-}
-
-fn opacity(id: u16) -> u8 {
-    match id {
-        0 | 6 | 31 | 32 | 37..=40 | 50 | 78 | 83 | 106 | 111 | 175 => 0,
-        18 | 161 => 1,
-        8 | 9 | 79 => 3,
-        _ => 15,
-    }
-}
-fn material_solid(id: u16) -> bool {
-    !matches!(id,0|6|8..=11|31|32|37..=40|50|51|59|78|83|104..=106|111|127|141|142|175)
-}
-fn surface(id: u16) -> bool {
-    material_solid(id) && !matches!(id, 18 | 161)
-}
-impl Raw {
-    fn refresh(&mut self, ray: usize, from: usize) {
-        let mut cutoffs = [0; 15];
-        let mut lost = 0;
-        let mut height = None;
-        let mut solid = None;
-        for y in (0..=from).rev() {
-            let id = self.states[y * 256 + ray] >> 4;
-            let attenuation = opacity(id);
-            if attenuation != 0 {
-                height.get_or_insert(y as u8);
-                let next = (lost + usize::from(attenuation)).min(15);
-                cutoffs[lost..next].fill(y as u16 + 1);
-                lost = next;
-            }
-            if surface(id) {
-                solid.get_or_insert(y as u8);
-            }
-            if lost == 15 && solid.is_some() {
-                break;
-            }
-        }
-        self.sky[ray] = cutoffs;
-        self.heightmap[ray] = height.unwrap_or(0);
-        self.solid_top[ray] = solid.unwrap_or(0);
-    }
-    fn write(&mut self, i: usize, state: u16) {
-        if emission(state >> 4) >= 10 {
-            self.bright_sections |= 1 << (i >> 12);
-        }
-        let old = self.states[i] >> 4;
-        self.states[i] = state;
-        let new = state >> 4;
-        let y = i >> 8;
-        let ray = i & 255;
-        if (opacity(old) != opacity(new)
-            && (y + 1 >= usize::from(self.sky[ray][14]) || y >= usize::from(self.heightmap[ray])))
-            || (surface(old) != surface(new) && y >= usize::from(self.solid_top[ray]))
-        {
-            self.refresh(
-                ray,
-                y.max(usize::from(self.heightmap[ray]))
-                    .max(usize::from(self.solid_top[ray])),
-            );
-        }
-    }
-}
 #[derive(Default, Serialize, Deserialize)]
 struct Changes {
     blocks: Vec<(u16, u16)>,
@@ -263,22 +146,33 @@ impl DirtyBlocks {
     }
 
     fn offsets(&self) -> impl Iterator<Item = u16> + '_ {
-        self.sections.iter().enumerate().filter_map(|(y, s)| Some((y, s.as_deref()?)))
-            .flat_map(|(y, section)| section.iter().copied().enumerate().flat_map(move |(word, mut bits)| {
-                let base = (y * 4096 + word * 64) as u16;
-                std::iter::from_fn(move || {
-                    if bits == 0 { return None; }
-                    let offset = base + bits.trailing_zeros() as u16;
-                    bits &= bits - 1;
-                    Some(offset)
-                })
-            }))
+        self.sections
+            .iter()
+            .enumerate()
+            .filter_map(|(y, s)| Some((y, s.as_deref()?)))
+            .flat_map(|(y, section)| {
+                section
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .flat_map(move |(word, mut bits)| {
+                        let base = (y * 4096 + word * 64) as u16;
+                        std::iter::from_fn(move || {
+                            if bits == 0 {
+                                return None;
+                            }
+                            let offset = base + bits.trailing_zeros() as u16;
+                            bits &= bits - 1;
+                            Some(offset)
+                        })
+                    })
+            })
     }
 }
 
 struct Neighbors<'a> {
     origin: ColumnPos,
-    columns: [Option<&'a mut Raw>; 16],
+    columns: [Option<raw::ColumnAccess<'a>>; 16],
     dirty: [DirtyBlocks; 16],
     outside: Cell<bool>,
 }
@@ -330,73 +224,6 @@ pub(crate) struct Population {
     clock: u64,
 }
 impl Population {
-    fn primer_builder(
-        provider: Arc<Overworld>,
-        missing: &[ColumnPos],
-    ) -> impl Fn(ColumnPos) -> Raw + Send + Sync + 'static {
-        // GenLayer produces identical overlapping samples. Amortize its
-        // recursive parent layers when a batch covers a compact rectangle.
-        let region = missing.first().and_then(|&(x, z)| {
-            let (x0, z0, x1, z1) = missing.iter().fold((x, z, x, z), |(a, b, c, d), &(x, z)| {
-                (a.min(x), b.min(z), c.max(x), d.max(z))
-            });
-            let w = (i64::from(x1) - i64::from(x0) + 1) as usize;
-            let h = (i64::from(z1) - i64::from(z0) + 1) as usize;
-            (missing.len() > 1 && w.saturating_mul(h) <= missing.len() * 3).then(|| {
-                let surface = provider.biomes.blocks(x0 * 16, z0 * 16, w * 16, h * 16);
-                let quarter = provider
-                    .biomes
-                    .quarter(x0 * 4 - 2, z0 * 4 - 2, w * 4 + 6, h * 4 + 6);
-                (x0, z0, w, surface, quarter)
-            })
-        });
-        move |pos: ColumnPos| {
-            let (states, biomes) = if let Some((x0, z0, w, surface, quarter)) = &region {
-                let dx = (pos.0 - x0) as usize;
-                let dz = (pos.1 - z0) as usize;
-                let ids: [i32; 256] = std::array::from_fn(|i| {
-                    surface[(dz * 16 + i / 16) * w * 16 + dx * 16 + i % 16]
-                });
-                let density: [i32; 100] = std::array::from_fn(|i| {
-                    quarter[(dz * 4 + i / 10) * (w * 4 + 6) + dx * 4 + i % 10]
-                });
-                provider.primer_with_biomes(pos.0, pos.1, &ids, &density)
-            } else {
-                provider.primer(pos.0, pos.1)
-            };
-            let mut col = Raw {
-                bright_sections: states.as_chunks::<4096>().0.iter().enumerate().fold(
-                    0,
-                    |mask, (i, section)| {
-                        if section.iter().any(|s| emission(s >> 4) >= 10) {
-                            mask | (1 << i)
-                        } else {
-                            mask
-                        }
-                    },
-                ),
-                states,
-                biomes,
-                tiles: Default::default(),
-                ticks: Default::default(),
-                last_used: 0,
-                heightmap: [0; 256],
-                solid_top: [0; 256],
-                sky: Box::new([[0; 15]; 256]),
-            };
-            let highest = col
-                .states
-                .as_chunks::<256>()
-                .0
-                .iter()
-                .rposition(|layer| layer.iter().any(|&s| s != 0))
-                .unwrap_or(0);
-            for ray in 0..256 {
-                col.refresh(ray, highest);
-            }
-            col
-        }
-    }
     fn insert_raw(&mut self, pos: ColumnPos, mut col: Raw) -> io::Result<()> {
         if let Some(ids) = self.history.get(&pos) {
             for &seq in ids {
@@ -422,21 +249,27 @@ impl Population {
         for p in missing {
             self.insert_raw(p, build(p))?;
         }
-        self.touch(positions);
-        Ok(())
+        self.touch(positions)
     }
-    fn touch(&mut self, positions: &[ColumnPos]) {
+    fn touch(&mut self, positions: &[ColumnPos]) -> io::Result<()> {
         for &p in positions {
             self.clock += 1;
-            let c = self.raw.get_mut(&p).unwrap();
+            let c = self
+                .raw
+                .get_mut(&p)
+                .ok_or_else(|| io::Error::other("missing pinned column"))?;
             self.recency.remove(&(c.last_used, p));
             c.last_used = self.clock;
             self.recency.insert((self.clock, p));
         }
         while self.raw.len() > RAW_CACHE_CAPACITY {
-            let (_, oldest) = self.recency.pop_first().unwrap();
+            let (_, oldest) = self
+                .recency
+                .pop_first()
+                .ok_or_else(|| io::Error::other("missing cache recency entry"))?;
             self.raw.remove(&oldest);
         }
+        Ok(())
     }
     #[cfg(test)]
     fn ensure(&mut self, pos: ColumnPos) -> io::Result<()> {
@@ -499,7 +332,7 @@ impl Population {
             self.insert_raw(p, raw)?;
             self.recency.insert((0, p));
         }
-        self.touch(&required);
+        self.touch(&required)?;
         #[cfg(test)]
         let primers_done = std::time::Instant::now();
         if let Err(error) = self.decorate_batch(&owners) {
@@ -526,7 +359,9 @@ impl Population {
         result
     }
     pub(crate) fn column(&mut self, pos: ColumnPos) -> io::Result<Column> {
-        Ok(self.columns(&[pos])?.pop().unwrap())
+        self.columns(&[pos])?
+            .pop()
+            .ok_or_else(|| io::Error::other("missing populated column"))
     }
     fn pack_column(&self, pos: ColumnPos) -> io::Result<Column> {
         let raw = &self.raw[&pos];

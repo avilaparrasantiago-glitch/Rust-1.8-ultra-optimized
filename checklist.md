@@ -19,7 +19,7 @@
 - [x] T2.3 · Filter entities by frustum and voxel occlusion, adjusting update cadence based on distance.
 - [x] T2.4a · Reproduce biomes, terrain relief, surface blocks, and spawn point for the Overworld DEFAULT generator.
 - [x] T2.4b · Overworld carving, structure pieces, and per-biome population (villages, passive animals, ice, and snow verified on 2026-11-27).
-- [ ] T2.4b-1b · Parallel dependency scheduler and parity verified; remaining goal is reaching `< 1.2 ms/col` (current median measured at `3.058 ms/col`).
+- [ ] T2.4b-1b · Parallel primers, ordered decoration and incremental heights verified. Five-process cold medians were `1.799 ms/col` in default release and `2.058 ms/col` without LTO. The target remains `< 1.2 ms/col`.
 - [x] T2.4c · Deliver terrain during exploration, persist worlds and edits across restarts, and benchmark exploration cost.
 - [x] T2.4d · Generate Nether terrain, caves, fortresses, and decorations, preserving chests and spawners on reopen.
 - [x] T2.4e · Generate the End island, obsidian pillars, crystals, arrival platform, and initial Ender Dragon spawn.

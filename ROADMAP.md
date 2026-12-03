@@ -50,7 +50,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 - [x] **T2.3** Entity culling (frustum + voxel ray-marching) and distance-adaptive throttling.
 - [x] **T2.4a** Overworld DEFAULT biomes (`GenLayer`) and terrain relief with 1.8.9 parity.
 - [x] **T2.4b** Overworld carving (caves/ravines), population, and structures (strongholds, mineshafts, temples, monuments, villages).
-  - [ ] **T2.4b-1b (Pending Optimization):** Complete parallel `primer()` batching, 4-color checkerboard decoration, and $O(1)$ `heightmap` to reduce cold generation from `3.05 ms/col` to `< 1.2 ms/col`.
+  - [ ] **T2.4b-1b (Pending Optimization):** Parallel primers, cached height/light and ordered decoration pass the parity tests. The five-run cold median was `1.799 ms/col` in default release and `2.058 ms/col` without LTO. The gate remains `< 1.2 ms/col`. The four-color order changes a reference block at `(-24, 1, -5)`.
 - [x] **T2.4c** Asynchronous delivery, seed/algorithm persistence, and dynamic terrain cache.
 - [x] **T2.4d** Nether dimension (`ChunkProviderHell`, fortresses, caves, and population).
 - [x] **T2.4e** End dimension (`ChunkProviderEnd`, central island, obsidian spikes, crystals, and arrival platform).

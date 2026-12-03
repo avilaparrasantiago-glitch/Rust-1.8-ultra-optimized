@@ -11,6 +11,10 @@ mod roofed;
 use super::{JavaRandom, lakes::LakeWorld, ores::generate_ores};
 
 pub trait DecorationWorld: LakeWorld {
+    fn place_ores(&mut self, random: &mut JavaRandom, chunk: [i32; 2]) {
+        generate_ores(random, chunk, |pos, ore| self.replace_stone(pos, ore));
+    }
+
     fn replace_stone(&mut self, pos: [i32; 3], ore: u16) {
         if self.state(pos) >> 4 == 1 {
             self.set_state(pos, ore);
@@ -29,9 +33,7 @@ pub fn decorate_ground(
     chunk: [i32; 2],
     decorator_biome: u8,
 ) {
-    generate_ores(random, chunk, |pos, ore| {
-        world.replace_stone(pos, ore);
-    });
+    world.place_ores(random, chunk);
     let [x, z] = chunk.map(|c| c.wrapping_mul(16).wrapping_add(8));
     for (block, count, size, depth) in [(12, 3, 7, 2), (82, 1, 4, 1), (13, 1, 6, 2)] {
         if decorator_biome == 6 && block != 82 {

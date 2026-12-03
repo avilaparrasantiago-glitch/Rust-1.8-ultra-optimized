@@ -1,11 +1,31 @@
 use super::*;
 
 impl<'a> Neighbors<'a> {
+    #[cfg(test)]
     pub(super) fn new(raw: &'a mut HashMap<ColumnPos, Raw>, owner: ColumnPos) -> Self {
+        Self::window(raw, owner, false)
+    }
+
+    pub(super) fn window(
+        raw: &'a mut HashMap<ColumnPos, Raw>,
+        owner: ColumnPos,
+        speculative: bool,
+    ) -> Self {
         let origin = (owner.0 - 1, owner.1 - 1);
         let keys: [ColumnPos; 16] =
             std::array::from_fn(|n| (origin.0 + (n / 4) as i32, origin.1 + (n % 4) as i32));
-        let columns = raw.get_disjoint_mut(keys.each_ref());
+        let columns = raw.get_disjoint_mut(keys.each_ref()).map(|slot| {
+            slot.map(|base| {
+                if speculative {
+                    raw::ColumnAccess::Snapshot {
+                        base,
+                        changed: None,
+                    }
+                } else {
+                    raw::ColumnAccess::Live(base)
+                }
+            })
+        });
         Self {
             origin,
             columns,
@@ -83,7 +103,10 @@ impl<'a> Neighbors<'a> {
                 let mut y = self.height(x, z);
                 while y > 0 {
                     let block = [x, y - 1, z];
-                    if crate::world::overworld::climate::block_properties(self.state(block)>>4)[2]&4!=0 {
+                    if crate::world::overworld::climate::block_properties(self.state(block) >> 4)[2]
+                        & 4
+                        != 0
+                    {
                         break;
                     }
                     y -= 1;
@@ -102,7 +125,7 @@ impl<'a> Neighbors<'a> {
                 let support = self.state(below);
                 let holds_snow = match support >> 4 {
                     78 => support & 7 == 7,
-                    id => crate::world::overworld::climate::block_properties(id)[2]&1!=0,
+                    id => crate::world::overworld::climate::block_properties(id)[2] & 1 != 0,
                 };
                 if holds_snow && !self.warm_light(pos) {
                     self.set_state(pos, 78 << 4);
@@ -173,7 +196,8 @@ impl LakeWorld for Neighbors<'_> {
     fn can_freeze(&self, p: Pos) -> bool {
         matches!(self.state(p), 128 | 144)
             && self.get(column(p)).is_some_and(|c| {
-                crate::world::overworld::climate::temperature(c.biomes[index([p[0], 0, p[2]])], p) <= 0.15
+                crate::world::overworld::climate::temperature(c.biomes[index([p[0], 0, p[2]])], p)
+                    <= 0.15
             })
             && !self.warm_light(p)
     }
@@ -209,6 +233,12 @@ impl PlantWorld for Neighbors<'_> {
     }
 }
 impl DecorationWorld for Neighbors<'_> {
+    fn place_ores(&mut self, random: &mut JavaRandom, chunk: [i32; 2]) {
+        crate::world::overworld::ores::populate_ores(random, chunk, |pos, ore| {
+            self.replace_stone(pos, ore)
+        });
+    }
+
     fn replace_stone(&mut self, p: Pos, ore: u16) {
         if !(0..256).contains(&p[1]) {
             return;

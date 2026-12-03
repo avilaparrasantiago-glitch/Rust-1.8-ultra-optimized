@@ -10,6 +10,18 @@ pub(super) fn vein(
     state: u16,
     replace_stone: &mut impl FnMut([i32; 3], u16),
 ) {
+    spheres(random, [x, y, z], size, |sphere| {
+        sphere.visit(|pos| replace_stone(pos, state));
+    });
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sphere {
+    center: [f64; 3],
+    radius: f64,
+}
+
+fn spheres(random: &mut JavaRandom, [x, y, z]: [i32; 3], size: i32, mut add: impl FnMut(Sphere)) {
     let angle = random.float() * PI;
     let x = x.wrapping_add(8) as f32;
     let z = z.wrapping_add(8) as f32;
@@ -27,9 +39,33 @@ pub(super) fn vein(
     ];
     for i in 0..size {
         let t = i as f32 / size as f32;
-        let [cx, cy, cz] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f64::from(t));
+        let center = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f64::from(t));
         let scale = random.double() * f64::from(size) / 16.;
         let radius = (f64::from(trig(PI * t, false) + 1.) * scale + 1.) / 2.;
+        add(Sphere { center, radius });
+    }
+}
+
+impl Sphere {
+    fn contains(self, other: Self) -> bool {
+        // Keep tangencies in the scalar path. Both paths test voxel centers
+        // using the original divisions and strict Vanilla inequality.
+        let margin = self.radius - other.radius - 1e-10;
+        margin > 0.
+            && self
+                .center
+                .iter()
+                .zip(other.center)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+                < margin * margin
+    }
+
+    fn visit(self, mut visit: impl FnMut([i32; 3])) {
+        let Sphere {
+            center: [cx, cy, cz],
+            radius,
+        } = self;
         // Test voxel centers. Keep the lower endpoint inclusive at a tangent.
         let bounds = |c: f64| (c - radius - 0.5).ceil() as i32..=(c + radius - 0.5).floor() as i32;
         let squared = |coord: i32, center: f64| {
@@ -48,7 +84,7 @@ pub(super) fn vein(
                 }
                 for z in bounds(cz) {
                     if xy + squared(z, cz) < 1. {
-                        replace_stone([x, y, z], state);
+                        visit([x, y, z]);
                     }
                 }
             }
@@ -62,6 +98,47 @@ pub fn generate_ores(
     random: &mut JavaRandom,
     chunk: [i32; 2],
     mut replace_stone: impl FnMut([i32; 3], u16),
+) {
+    ore_attempts(random, chunk, |rng, pos, size, state| {
+        vein(rng, pos, size, state, &mut replace_stone)
+    });
+}
+
+// All blocks in one vein have the same replacement and no side effects on
+// neighboring blocks. Fully enclosed spheres can be dropped on the Raw path.
+pub(super) fn populate_ores(
+    random: &mut JavaRandom,
+    chunk: [i32; 2],
+    mut replace: impl FnMut([i32; 3], u16),
+) {
+    ore_attempts(random, chunk, |rng, pos, size, state| {
+        let mut visible = [Sphere::default(); 33]; // largest DEFAULT vein
+        let mut count = 0;
+        spheres(rng, pos, size, |sphere| {
+            if visible[..count]
+                .iter()
+                .rev()
+                .any(|outer| outer.contains(sphere))
+            {
+                return;
+            }
+            // Larger spheres frequently enclose the most recent ones.
+            while count > 0 && sphere.contains(visible[count - 1]) {
+                count -= 1;
+            }
+            visible[count] = sphere;
+            count += 1;
+        });
+        for sphere in &visible[..count] {
+            sphere.visit(|p| replace(p, state));
+        }
+    });
+}
+
+fn ore_attempts(
+    random: &mut JavaRandom,
+    chunk: [i32; 2],
+    mut attempt: impl FnMut(&mut JavaRandom, [i32; 3], i32, u16),
 ) {
     let [x, z] = chunk.map(|c| c.wrapping_mul(16));
     // (block state, vein size, attempt count, exclusive upper height).
@@ -83,7 +160,7 @@ pub fn generate_ores(
                 random.bounded(height),
                 z.wrapping_add(random.bounded(16)),
             ];
-            vein(random, pos, size, state, &mut replace_stone);
+            attempt(random, pos, size, state);
         }
     }
     let pos = [
@@ -91,7 +168,7 @@ pub fn generate_ores(
         random.bounded(16) + random.bounded(16),
         z.wrapping_add(random.bounded(16)),
     ];
-    vein(random, pos, 7, 21 << 4, &mut replace_stone);
+    attempt(random, pos, 7, 21 << 4);
 }
 
 #[cfg(test)]

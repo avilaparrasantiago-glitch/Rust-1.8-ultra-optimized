@@ -247,7 +247,7 @@ impl Village<'_> {
 
 impl Overworld {
     pub fn village_start_nbt(&self, cx: i32, cz: i32) -> Option<Fields> {
-        if !StructureGrid::Village.starts_at(self.seed, &self.biomes, cx, cz) {
+        if !self.viable_site(StructureGrid::Village, cx, cz) {
             return None;
         }
         let mut seed = JavaRandom::new(self.seed);

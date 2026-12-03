@@ -37,7 +37,7 @@ impl Overworld {
                 if (x - cx).abs() > 8
                     || (z - cz).abs() > 8
                     || file.get(x, z).is_some()
-                    || !grid.starts_at(self.seed, &self.biomes, x, z)
+                    || !self.viable_site(grid, x, z)
                 {
                     continue;
                 }

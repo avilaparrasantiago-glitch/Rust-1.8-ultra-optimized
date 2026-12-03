@@ -52,7 +52,7 @@ impl<'a> Cursor<'a> {
         let (head, tail) = self
             .0
             .split_at_checked(n)
-            .ok_or(invalid("truncated packet"))?;
+            .ok_or_else(|| invalid("truncated packet"))?;
         self.0 = tail;
         Ok(head)
     }
@@ -66,14 +66,23 @@ impl<'a> Cursor<'a> {
             _ => Err(invalid("invalid boolean")),
         }
     }
+    fn bytes<const N: usize>(&mut self) -> io::Result<[u8; N]> {
+        let (head, rest) = self
+            .0
+            .split_first_chunk()
+            .ok_or_else(|| invalid("truncated packet"))?;
+        self.0 = rest;
+        Ok(*head)
+    }
+
     pub fn short(&mut self) -> io::Result<i16> {
-        Ok(i16::from_be_bytes(self.take(2)?.try_into().unwrap()))
+        Ok(i16::from_be_bytes(self.bytes()?))
     }
     pub fn int(&mut self) -> io::Result<i32> {
-        Ok(i32::from_be_bytes(self.take(4)?.try_into().unwrap()))
+        Ok(i32::from_be_bytes(self.bytes()?))
     }
     pub fn long(&mut self) -> io::Result<i64> {
-        Ok(i64::from_be_bytes(self.take(8)?.try_into().unwrap()))
+        Ok(i64::from_be_bytes(self.bytes()?))
     }
     pub fn float(&mut self) -> io::Result<f32> {
         let n = f32::from_bits(self.int()? as u32);
@@ -197,7 +206,13 @@ pub fn frame(body: &[u8], threshold: Option<usize>) -> io::Result<Bytes> {
 
 /// Created once by the simulation. Each negotiated threshold gets one immutable frame.
 #[derive(Clone)]
-pub struct Packet(Arc<Shared>);
+pub struct Packet(Storage);
+
+#[derive(Clone)]
+enum Storage {
+    Shared(Arc<Shared>),
+    Inline { body: [u8; 17], len: u8 },
+}
 struct Shared {
     body: Bytes,
     encoded: [OnceLock<Bytes>; 2],
@@ -214,14 +229,42 @@ impl Packet {
         let mut body = BytesMut::with_capacity(capacity);
         body.var(id);
         fill(&mut body);
-        Self(Arc::new(Shared {
+        Self(Storage::Shared(Arc::new(Shared {
             body: body.freeze(),
             encoded: Default::default(),
-        }))
+        })))
     }
+    // Room clocks and keepalives fit directly in the preallocated outbound lane.
+    pub(crate) fn inline(id: u8, fill: impl FnOnce(&mut &mut [u8])) -> Self {
+        let mut body = [0; 17];
+        body[0] = id;
+        let mut tail = &mut body[1..];
+        fill(&mut tail);
+        let len = 17 - tail.len() as u8;
+        Self(Storage::Inline { body, len })
+    }
+
     pub fn body(&self) -> &[u8] {
-        &self.0.body
+        match &self.0 {
+            Storage::Shared(shared) => &shared.body,
+            Storage::Inline { body, len } => &body[..usize::from(*len)],
+        }
     }
+    /// Largest prepared frame across the two client compression profiles.
+    /// Budget checks on the room thread must never initialize either cache.
+    pub(crate) fn wire_len(&self) -> Option<usize> {
+        let Storage::Shared(shared) = &self.0 else {
+            return None;
+        };
+        let first = shared.encoded[0].get()?.len();
+        let second = if (256..512).contains(&self.body().len()) {
+            shared.encoded[1].get()?.len()
+        } else {
+            first
+        };
+        (first > 0 && second > 0).then_some(first.max(second))
+    }
+
     pub fn encoded(&self, threshold: usize) -> io::Result<Bytes> {
         let idx = match threshold {
             256 => 0,
@@ -229,7 +272,10 @@ impl Packet {
             _ => return Err(invalid("unknown compression profile")),
         };
         // All packet constructors enforce bounds. Cache successes and errors without racing compression.
-        let cell = &self.0.encoded[idx];
+        let Storage::Shared(shared) = &self.0 else {
+            return frame(self.body(), Some(threshold));
+        };
+        let cell = &shared.encoded[idx];
         let b = cell.get_or_init(|| frame(self.body(), Some(threshold)).unwrap_or_default());
         if b.is_empty() {
             Err(invalid("outbound frame rejected"))
@@ -244,11 +290,30 @@ mod packet_cache_tests {
     use super::*;
 
     #[test]
+    fn inline_clock_matches_both_wire_profiles() -> io::Result<()> {
+        let clock = Packet::inline(3, |w| {
+            w.put_i64(200);
+            w.put_i64(-1);
+        });
+        let shared = Packet::new(3, |w| {
+            w.put_i64(200);
+            w.put_i64(-1);
+        });
+        for threshold in [256, 512] {
+            assert_eq!(clock.encoded(threshold)?, shared.encoded(threshold)?);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn chunk_profiles_share_the_same_compressed_allocation() -> io::Result<()> {
         let packet = Packet::new(0x21, |w| w.resize(1024, 0));
+        assert_eq!(packet.wire_len(), None);
         let low = packet.encoded(256)?;
         let high = packet.encoded(512)?;
         assert_eq!(low.as_ptr(), high.as_ptr());
+        assert_eq!(packet.wire_len(), Some(low.len()));
+
         let medium = Packet::new(0x21, |w| w.resize(300, 1));
         assert_ne!(medium.encoded(256)?, medium.encoded(512)?);
         Ok(())

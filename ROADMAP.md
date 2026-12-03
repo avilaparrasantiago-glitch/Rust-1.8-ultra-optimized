@@ -15,7 +15,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 > **T4.1 — Anvil and Enchantment Table Windows and Transaction Validation**
 > Implement Anvil and Enchantment Table windows and transaction validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
 >
-> *Phase 2 Technical Debt Note:* Final optimizations for `T2.4b-1b` (`< 1.2 ms/col` cold generation) and sustained dense-load testing for `T2.4f` (64-chunk far horizon streaming) remain open for closure.
+> *Phase 2 Technical Debt Note:* Cold generation in `T2.4b-1b` remains above 1.2 ms/column. The 64-chunk horizon passed the eight-client dense arena test.
 
 ---
 
@@ -25,7 +25,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 | :--- | :---: | :--- |
 | **1. Runtime & Transport** | Partial | `io_uring`, 50 ms batching, compression, per-CPU dispatch (`T3.1–T3.2`), and the 4-stage `Ingress -> Core -> Game -> Egress` 7-tier elastic room pipeline (`T3.3`) complete. Residual tick allocations must be eliminated. |
 | **2. Protocol 47** | Partial | Inbound/outbound packets and sanitization covered. Full Vanilla parity validation in advanced gameplay remains. |
-| **3. World & Generation** | Partial | Overworld, Nether, End, and structures (`T2.4a–e`) integrated. Cold latency in `T2.4b-1b` must drop below `1.2 ms/col`, and `T2.4f` needs sustained load closure. |
+| **3. World & Generation** | Partial | Overworld, Nether, End, and structures (`T2.4a–e`) integrated. The radius-64 horizon passed dense TCP and room allocation tests. Cold latency in `T2.4b-1b` must drop below `1.2 ms/col`. |
 | **4. Gameplay** | Partial | Core combat, partial inventory, basic redstone, and item drops ready. Mobs (`T4.3`), full redstone (`T4.2`), exact physics (`T4.7`), and weather (`T4.8`) remain. |
 | **5. Scripting** | Partial | Luau sandbox and 500 ms hot-reload complete. World R/W Host API (`T5.4`) and AOT plugin loader (`T5.5`) remain. |
 | **6. Distributed & Edge** | Partial | Persistence, SQLx, NATS/Redis, and HMAC forwarding ready. BVH Edge Proxy (`T6.4`), gRPC orchestration (`T6.1`), and eBPF/XDP tooling (`T6.3`) remain. |
@@ -54,7 +54,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 - [x] **T2.4c** Asynchronous delivery, seed/algorithm persistence, and dynamic terrain cache.
 - [x] **T2.4d** Nether dimension (`ChunkProviderHell`, fortresses, caves, and population).
 - [x] **T2.4e** End dimension (`ChunkProviderEnd`, central island, obsidian spikes, crystals, and arrival platform).
-- [ ] **T2.4f** Far-horizon streaming (up to 64 chunks) decoupled from `simulation_distance` (validate tick allocations and sustained dense load).
+- [x] **T2.4f** Read-only horizon up to 64 chunks. With simulation radius 8, eight TCP clients sustained 1,201 ticks in 60.05 seconds without a 50 ms overrun. Peak sampled server RSS was 55.99 MB. The warmed room allocation test passed.
 
 ### Phase 3 — Thread-per-Core Runtime & Elastic Room
 - [x] **T3.1** Per-core I/O affinity and bounded SPSC channels per connection (`src/net/lanes.rs`).

@@ -1,6 +1,6 @@
 use super::Player;
-use crate::world::arena::{ColumnPos, Template, column};
 use crate::net::wire::{Cursor, Packet, WriteWire};
+use crate::world::arena::{ColumnPos, Template, column};
 use bytes::BufMut;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use rayon::prelude::*;
@@ -60,10 +60,56 @@ pub(super) fn in_range(pos: ColumnPos, center: ColumnPos, radius: u8) -> bool {
     pos.0.abs_diff(center.0).max(pos.1.abs_diff(center.1)) <= u32::from(radius)
 }
 
+/// A player walks the precomputed route from the nearest ring outward. Bound
+/// probes as well as sends: a sparse template may have just one distant column.
+#[derive(Default)]
+pub(super) struct HorizonCursor {
+    sector: Option<usize>,
+    remaining: usize,
+}
+
+impl HorizonCursor {
+    pub(super) const WINDOW: usize = 32;
+    const PROBES_PER_TICK: usize = 256;
+
+    pub(super) fn refill(
+        &mut self,
+        horizon: &Horizon,
+        center: ColumnPos,
+        direction: [f64; 2],
+        moved: bool,
+        pending: &mut Vec<ColumnPos>,
+        mut wanted: impl FnMut(ColumnPos) -> bool,
+    ) {
+        let angle = direction[1].atan2(direction[0]) / std::f64::consts::FRAC_PI_4;
+        let sector = (angle.round() as i32).rem_euclid(8) as usize;
+        let route = horizon.route(sector);
+        if moved || self.sector != Some(sector) {
+            self.sector = Some(sector);
+            self.remaining = route.len();
+            pending.clear();
+        }
+        if !pending.is_empty() {
+            return;
+        }
+        let limit = self.remaining.saturating_sub(Self::PROBES_PER_TICK);
+        while self.remaining > limit && pending.len() < Self::WINDOW {
+            self.remaining -= 1;
+            let (dx, dz) = route[self.remaining];
+            let pos = (center.0 + i32::from(dx), center.1 + i32::from(dz));
+            if wanted(pos) {
+                pending.push(pos);
+            }
+        }
+        // Streaming consumes the highest priority position from the back.
+        pending.reverse();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ infra::config::WorldDistances, infra::identity::offline };
+    use crate::{infra::config::WorldDistances, infra::identity::offline};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -81,7 +127,7 @@ mod tests {
         let (_, input) = crate::net::lanes::bounded(1);
         let (output, _rx) = crate::net::lanes::bounded(8);
         let mut player = Player::new(1, offline("Test", [127, 0, 0, 1].into()), input, output);
-        let route = horizon.route([1., 0.]);
+        let route = horizon.route(0);
         assert_eq!(route.len(), 129 * 129 - 17 * 17);
         assert_eq!(route.last(), Some(&(9, 0)));
         horizon.request_template(pos);
@@ -101,6 +147,43 @@ mod tests {
         horizon.maintain(std::slice::from_ref(&player), 64);
         assert!(horizon.get(pos).is_none());
         assert!(horizon.pending.values().all(|t| !t.load(Ordering::Acquire)));
+        Ok(())
+    }
+
+    #[test]
+    fn cursor_bounds_sparse_probes_and_restarts_on_turn_or_teleport() -> std::io::Result<()> {
+        let horizon = Horizon::new(
+            Arc::new(Template::flat(0)),
+            WorldDistances {
+                simulation_distance: 8,
+                horizon_view_distance: 64,
+            },
+        )?;
+        let mut cursor = HorizonCursor::default();
+        let mut pending = Vec::with_capacity(HorizonCursor::WINDOW);
+        let mut probes = 0;
+        cursor.refill(&horizon, (0, 0), [1., 0.], true, &mut pending, |_| {
+            probes += 1;
+            false
+        });
+        assert_eq!(probes, HorizonCursor::PROBES_PER_TICK);
+        for (center, direction, moved, first) in [
+            ((0, 0), [-1., 0.], false, (-9, 0)),
+            ((128, 0), [-1., 0.], true, (119, 0)),
+        ] {
+            cursor.refill(&horizon, center, direction, moved, &mut pending, |_| true);
+            assert_eq!(pending.len(), HorizonCursor::WINDOW);
+            assert_eq!(pending.last(), Some(&first));
+        }
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            seen.extend(pending.drain(..));
+            cursor.refill(&horizon, (128, 0), [-1., 0.], false, &mut pending, |_| true);
+            if pending.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), 129 * 129 - 17 * 17);
         Ok(())
     }
 
@@ -192,10 +275,8 @@ impl Horizon {
         })
     }
 
-    pub(super) fn route(&self, direction: [f64; 2]) -> &[(i8, i8)] {
-        let sector =
-            (direction[1].atan2(direction[0]) / std::f64::consts::FRAC_PI_4).round() as i32;
-        &self.routes[sector.rem_euclid(8) as usize]
+    pub(super) fn route(&self, sector: usize) -> &[(i8, i8)] {
+        &self.routes[sector]
     }
 
     pub(super) fn request_template(&mut self, pos: ColumnPos) {

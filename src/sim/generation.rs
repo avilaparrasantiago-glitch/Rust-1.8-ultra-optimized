@@ -1,8 +1,10 @@
+mod worker;
 use super::Player;
-use crate::sim::entities::{Entity,EntityArena,EntityId};
 use crate::infra::metrics::Metrics;
-use crate::{ world::arena::{Column, ColumnPos, Template, column}, world::legacy_terrain::Generator };
+use crate::sim::entities::{Entity, EntityArena, EntityId};
+use crate::world::arena::{Column, ColumnPos, Template, column};
 use crossbeam_channel::{Receiver, Sender, bounded};
+#[cfg(test)]
 use std::time::Instant;
 use std::{
     collections::HashMap,
@@ -36,7 +38,7 @@ impl Generation {
         legacy: bool,
         revision: u32,
         dimension: Option<Arc<crate::world::DimensionTerrain>>,
-        mut population: Option<crate::world::overworld::populated::Population>,
+        population: Option<crate::world::overworld::populated::Population>,
         metrics: Arc<Metrics>,
     ) -> io::Result<Self> {
         let (jobs, rx) = bounded::<(ColumnPos, Arc<AtomicBool>, bool)>(CAPACITY);
@@ -44,100 +46,15 @@ impl Generation {
         let thread = std::thread::Builder::new()
             .name("overworld-generator".into())
             .spawn(move || {
-                let generator = Generator(seed as u64);
-                let overworld =
-                    (!legacy && dimension.is_none() && population.is_none()).then(|| {
-                        let mut provider = crate::world::overworld::Overworld::new(seed);
-                        provider.structures = revision >= 2;
-                        provider
-                    });
-                let mut batch = Vec::with_capacity(CAPACITY);
-                let mut positions = Vec::with_capacity(CAPACITY);
-                let mut prepared = HashMap::with_capacity(CAPACITY);
-                while let Ok(first) = rx.recv() {
-                    batch.push(first);
-                    batch.extend(rx.try_iter().take(CAPACITY - 1));
-                    if batch.len() > 1
-                        && let Some(generator) = &mut population
-                    {
-                        positions.extend(
-                            batch
-                                .iter()
-                                .filter(|(_, wanted, _)| wanted.load(Ordering::Acquire))
-                                .map(|(pos, _, _)| *pos),
-                        );
-                        let start = Instant::now();
-                        match generator.columns(&positions) {
-                            Ok(cols) => prepared.extend(positions.iter().copied().zip(cols)),
-                            Err(e) => eprintln!("Overworld population batch failed: {e}"),
-                        }
-                        metrics
-                            .generation_ns
-                            .fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                        positions.clear();
-                    }
-                    for (pos, wanted, distant) in batch.drain(..) {
-                        let col = wanted
-                            .load(Ordering::Acquire)
-                            .then(|| {
-                                let start = Instant::now();
-                                let col = if let Some(col) = prepared.remove(&pos) {
-                                    col
-                                } else if let Some(d) = &dimension {
-                                    d.column(pos.0, pos.1)
-                                } else if let Some(population) = &mut population {
-                                    match population.column(pos) {
-                                        Ok(c) => c,
-                                        Err(e) => {
-                                            eprintln!(
-                                                "Overworld population failed at {pos:?}: {e}"
-                                            );
-                                            return None;
-                                        }
-                                    }
-                                } else {
-                                    match &overworld {
-                                        Some(provider) => provider.column(pos.0, pos.1),
-                                        None => generator.column(pos.0, pos.1),
-                                    }
-                                };
-                                let packet = col.packet(pos);
-                                for threshold in [256, 512] {
-                                    if let Err(error) = packet.encoded(threshold) {
-                                        eprintln!("Cannot encode column {pos:?}: {error}");
-                                        return None;
-                                    }
-                                }
-                                metrics.generation_ns.fetch_add(
-                                    start.elapsed().as_nanos() as u64,
-                                    Ordering::Relaxed,
-                                );
-                                metrics.generated_columns.fetch_add(1, Ordering::Relaxed);
-                                if distant {
-                                    return Some(GeneratedColumn::Horizon(packet));
-                                }
-                                let mobs = if population.is_some() {
-                                    match super::entities::saved::population_entities(&col) {
-                                        Ok(mobs) => mobs,
-                                        Err(error) => {
-                                            eprintln!(
-                                                "Invalid generated entities at {pos:?}: {error}"
-                                            );
-                                            return None;
-                                        }
-                                    }
-                                } else {
-                                    Vec::new()
-                                };
-                                Some(GeneratedColumn::Active(Box::new(col), mobs))
-                            })
-                            .flatten();
-                        if tx.send((pos, col)).is_err() {
-                            return;
-                        }
-                    }
-                    prepared.clear();
-                }
+                let worker = worker::ColumnWorker::new(
+                    seed,
+                    legacy,
+                    revision,
+                    dimension,
+                    metrics,
+                    population.is_some(),
+                );
+                worker.run(rx, tx, population);
             })?;
         Ok(Self {
             thread,

@@ -23,7 +23,7 @@
 - [x] T2.4c · Deliver terrain during exploration, persist worlds and edits across restarts, and benchmark exploration cost.
 - [x] T2.4d · Generate Nether terrain, caves, fortresses, and decorations, preserving chests and spawners on reopen.
 - [x] T2.4e · Generate the End island, obsidian pillars, crystals, arrival platform, and initial Ender Dragon spawn.
-- [ ] T2.4f · Decoupled simulation/view radii and TCP delivery up to 64 chunks verified; remaining work is measuring tick allocations and sustained dense horizon load.
+- [x] T2.4f · Radius-64 TCP delivery, cancellation and dense 8/64 streaming verified. Eight clients sustained 20 TPS for one minute. The separate warmed room test measured zero allocations and a maximum tick of 2.286 ms.
 
 ## Phase 3 — Per-Core Execution and Progressive Elastic Room
 
@@ -68,7 +68,7 @@
 - [x] Enforce signed forwarding on public listeners, reject replay nonces, and connect NATS chat and Redis heartbeats.
 - [ ] Verify zero heap allocations across the full simulation tick after warm-up and measure `p99`, ticks exceeding 50 ms, and resource usage under load.
 - [ ] Quantify bandwidth savings from packet batching and entity visibility culling under load.
-- [ ] Verify RAM arena instantiation in under 2 ms, complete Anvil persistence, achieve `< 1.2 ms/col` generation/population with the lock-free 2-wave `rayon` pipeline, and validate far-horizon streaming up to 64 chunks (1,024 blocks).
+- [ ] Verify RAM arena instantiation in under 2 ms, complete Anvil persistence, achieve `< 1.2 ms/col` generation/population with the lock-free 2-wave `rayon` pipeline. Far-horizon streaming up to 64 chunks (1,024 blocks) passed T2.4f verification.
 - [ ] Complete full Protocol 47 compatibility and gameplay parity with 1.8.8 and 1.8.9 clients, including Eye of Ender throws.
 - [ ] Validate Nether population and loot tables against independent official server fixtures.
 - [ ] Document version, artifact SHA-1, seed, coordinates, and population order for every reference world, including negative seeds and rare structures.

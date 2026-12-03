@@ -12,16 +12,16 @@ impl Room {
         if player.age.is_multiple_of(200) && player.keep.is_none() {
             let token = player.age as i32;
             player.keep = Some((token, player.age));
-            player.send(Packet::new(0, |w| w.var(token)));
+            player.send(Packet::inline(0, |w| w.var(token)));
         }
-        if player.age.is_multiple_of(200) {
+        if player.lease.is_some() && player.age.is_multiple_of(200) {
             let snapshot = player.snapshot();
             if let Some(l) = &mut player.lease {
                 l.checkpoint(snapshot);
             }
         }
         if player.age.is_multiple_of(20) {
-            player.send(Packet::new(3, |w| {
+            player.send(Packet::inline(3, |w| {
                 w.put_i64(self.tick as i64);
                 w.put_i64(self.time);
             }));
@@ -35,7 +35,13 @@ impl Room {
         }
         let c = column(player.pos);
         let radius = i32::from(self.distances.simulation_distance);
-        if player.center != Some(c) {
+        let moved = player.center != Some(c);
+        let yaw = f64::from(player.look[0]).to_radians();
+        let dir = [
+            -yaw.sin() + player.pos[0] - player.previous[0],
+            yaw.cos() + player.pos[2] - player.previous[2],
+        ];
+        if moved {
             player.review_visibility = true;
             player.center = Some(c);
             player.pending_cols.clear();
@@ -45,7 +51,7 @@ impl Room {
                 let keep = (x - c.0).abs() <= radius && (z - c.1).abs() <= radius;
                 if !keep {
                     if self.horizon.is_some() {
-                        player.far_loaded.insert((x,z));
+                        player.far_loaded.insert((x, z));
                     } else if out.try_send(p::unload((x, z))).is_err() {
                         failed.store(true, Release);
                     }
@@ -61,12 +67,7 @@ impl Room {
                     }
                 }
             }
-            let yaw = f64::from(player.look[0]).to_radians();
-            let dir = [
-                -yaw.sin() + player.pos[0] - player.previous[0],
-                yaw.cos() + player.pos[2] - player.previous[2],
-            ];
-            if let Some(horizon) = &self.horizon {
+            if self.horizon.is_some() {
                 player.far_pending.clear();
                 player.far_unload.clear();
                 let far = self.distances.horizon_view_distance;
@@ -77,20 +78,20 @@ impl Room {
                         .copied()
                         .filter(|&p| !horizon::in_range(p, c, far)),
                 );
-                for &(dx, dz) in horizon.route(dir) {
-                    let pos = (c.0 + i32::from(dx), c.1 + i32::from(dz));
-                    if !player.far_loaded.contains(&pos)
-                        && (self.generation.is_some() || self.world.template.contains(pos))
-                    {
-                        player.far_pending.push(pos);
-                    }
-                }
             }
             player.pending_cols.sort_unstable_by_key(|&(x, z)| {
                 let dx = f64::from(x - c.0);
                 let dz = f64::from(z - c.1);
                 -((dx * dx + dz * dz - (dx * dir[0] + dz * dir[1]).clamp(-0.9, 0.9)) * 100.) as i32
             });
+        }
+        if let Some(horizon) = &self.horizon {
+            player
+                .far_cursor
+                .refill(horizon, c, dir, moved, &mut player.far_pending, |pos| {
+                    !player.far_loaded.contains(&pos)
+                        && (self.generation.is_some() || self.world.template.contains(pos))
+                });
         }
         // Feed the worker ahead of delivery so adjacent missing primers can
         // share a Rayon batch. Pending entries stay in player priority order.
@@ -252,7 +253,7 @@ impl Room {
         {
             if player.output.remaining() >= 16
                 && let Some(packet) = horizon.pair(first, second)
-                && packet.encoded(256).is_ok_and(|frame| frame.len() <= budget)
+                && packet.wire_len().is_some_and(|bytes| bytes <= budget)
             {
                 player.send(packet);
                 player.far_pending.pop();
@@ -273,7 +274,11 @@ impl Room {
             }
             let pos = player.far_pending[index];
             if let Some(packet) = horizon.get(pos) {
-                let bytes = packet.body().len() + 128;
+                // Both negotiated profiles were primed on the worker. Charge
+                // the larger wire frame, including its compression header.
+                let Some(bytes) = packet.wire_len() else {
+                    continue;
+                };
                 if bytes > budget {
                     break;
                 }
@@ -287,7 +292,13 @@ impl Room {
                 }
             } else if self.world.template.contains(pos) {
                 horizon.request_template(pos);
-            } else if let Some(packet) = self.world.generated.columns.get(&pos).and_then(|col| col.packet.get()) {
+            } else if let Some(packet) = self
+                .world
+                .generated
+                .columns
+                .get(&pos)
+                .and_then(|col| col.packet.get())
+            {
                 horizon.insert(pos, packet.clone());
             } else if let Some(generator) = &mut self.generation {
                 generator.request_distant(pos);

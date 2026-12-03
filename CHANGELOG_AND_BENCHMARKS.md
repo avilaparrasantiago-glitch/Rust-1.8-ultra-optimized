@@ -109,3 +109,17 @@ Windows build 26100, Intel Core i3-1005G1, Rust 1.100.1, release without LTO and
 Five fresh processes using the repository's default ThinLTO release profile measured 1.732, 1.768, 1.855, 1.799 and 1.881 ms/column. The median was 1.799 ms/column on this CPU. Each process passed the digest assertion and missed the latency target.
 
 Criterion measured 262.83 ms per cold batch (95% interval 261.41–264.36 ms) and 9.91 ms per cached batch (9.87–9.95 ms). Generator construction and destruction are outside the cold Criterion sample. Cached batches still pack the output columns. The cold CPU samples placed octave noise, ore placement and primer construction among the largest costs. T2.4b-1b stays open.
+
+## 2026-12-03 · T2.4f · Radius-64 horizon streaming
+
+The room advances a precomputed route by at most 256 probes per player per tick and queues up to 32 positions at a time. Movement and turns refresh the route. Distant sends charge the larger prepared Protocol 47 frame against the 256 KiB budget. Independent column generation and encoding run on Rayon, and the worker returns results in request order. Keepalive and time packets fit inside the room's preallocated outbound lanes.
+
+Arena storage now reads and writes up to 16,641 columns (129 × 129) in the existing format. The previous 16,384-column limit rejected a dense radius-64 template before streaming could start. The persistence regression saves and reopens the full template and compares packet bodies at both corners and the center.
+
+On the same Windows i3-1005G1 system and 16-codegen-unit release profile as the population measurements, eight Protocol 47 clients loaded the 17 × 17 simulation square before sampling. The dense arena contained all 16,641 columns. During 60.054 seconds the server recorded 1,201 ticks (19.999 TPS), zero overruns and a peak sampled working set of 55,988,224 bytes. Each client received 3,641–3,644 additional distinct distant columns. The separate sparse TCP case checks the actual view boundary and teleport behavior.
+
+The release room fixture used simulation/view distances 8/64, eight sessions and 40 warm-up ticks. Across 160 measured room ticks it counted zero heap allocations on the room thread and 3,200 distant deliveries. Tick time was 0.083 ms at p50, 0.541 ms at p95, 1.125 ms at p99 and 2.286 ms maximum. Worker allocations are outside this measurement.
+
+Locked workspace check and Clippy with warnings denied passed. Nextest passed all 108 active tests in 30.143 seconds, with six opt-in tests skipped in this run. The separate Protocol 47 TCP suite passed all 17 tests in 23.953 seconds. The opt-in cold latency gate is recorded under T2.4b-1b above.
+
+The population changes are in local commit `195e7de9`. The outstanding generation criterion is the cold median below 1.2 ms/column with the reference digest intact.

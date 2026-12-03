@@ -1,4 +1,5 @@
 mod actions;
+mod admission;
 pub(crate) use actions::RoomCommands;
 mod streaming;
 
@@ -10,12 +11,16 @@ use super::{
     visibility,
     world_manager::{Lane, Manager},
 };
-use crate::{ infra::identity::Identity, net::{
+use crate::{
+    infra::identity::Identity,
+    net::{
         input::Action,
         lanes,
         packets::{self as p, Stack},
         wire::{Packet, WriteWire},
-    }, world::arena::{BlockPos, ColumnPos, World, column} };
+    },
+    world::arena::{BlockPos, ColumnPos, World, column},
+};
 use bytes::BufMut;
 use crossbeam_channel::Receiver;
 use std::{
@@ -80,6 +85,7 @@ pub struct Player {
     pub(super) pending_cols: Vec<ColumnPos>,
     pub(super) far_loaded: HashSet<ColumnPos>,
     pub(super) far_pending: Vec<ColumnPos>,
+    pub(super) far_cursor: horizon::HorizonCursor,
     pub(super) far_unload: Vec<ColumnPos>,
     pub(super) far_overlay: Option<(ColumnPos, Option<BlockPos>)>,
     pub(super) center: Option<ColumnPos>,
@@ -176,6 +182,7 @@ impl Player {
             pending_cols: Vec::new(),
             far_loaded: HashSet::new(),
             far_pending: Vec::new(),
+            far_cursor: Default::default(),
             far_unload: Vec::new(),
             far_overlay: None,
             center: None,
@@ -188,7 +195,11 @@ impl Player {
             deaths: 0,
         }
     }
-    pub fn restore(&mut self, lease: crate::infra::profiles::Lease, profile: crate::infra::profiles::Profile) {
+    pub fn restore(
+        &mut self,
+        lease: crate::infra::profiles::Lease,
+        profile: crate::infra::profiles::Profile,
+    ) {
         self.lease = Some(lease);
         self.xp = profile.xp;
         self.age = profile.age;
@@ -218,7 +229,11 @@ impl Player {
         }
     }
     fn flight_multiplier(&self) -> f32 {
-        if self.mode == 3 { self.spectator_flight_multiplier } else { 1.0 }
+        if self.mode == 3 {
+            self.spectator_flight_multiplier
+        } else {
+            1.0
+        }
     }
     pub(crate) fn abilities(&self) -> Packet {
         p::abilities_with_speed(self.mode, self.flying, 0.05 * self.flight_multiplier())
@@ -261,7 +276,6 @@ impl Drop for Player {
     }
 }
 
-
 type EyeLocations = ([(i32, i32); 3], Arc<std::sync::RwLock<Vec<[i32; 3]>>>);
 
 pub struct Room {
@@ -300,95 +314,6 @@ pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
 impl Room {
-    pub(super) fn join(&mut self, mut player: Box<Player>, transfer: bool) {
-        player.output.staged = true;
-        if self.dimension == 1 {
-            for x in 98..=102 {
-                for z in -2..=2 {
-                    for y in 48..=51 {
-                        let pos = (x, y, z);
-                        let state = if y == 48 { 49 << 4 } else { 0 };
-                        if self.world.block(pos) != state
-                            && let Err(error) = self.set_block(pos, state)
-                        {
-                            self.local.occupants.fetch_sub(1, Release);
-                            player.tell(format!("End arrival failed: {error}"));
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-        let Ok(spawn) = self.world.template.spawn() else {
-            self.local.occupants.fetch_sub(1, Release);
-            return;
-        };
-        player.window = None;
-        player.dig = None;
-        if transfer {
-            player.send(p::respawn(
-                if self.dimension == -1 { 0 } else { -1 },
-                player.mode,
-            ));
-            player.send(p::respawn(self.dimension, player.mode));
-        } else {
-            player.send(p::join_dimension(
-                player.id,
-                player.mode,
-                self.dimension as i8,
-            ));
-        }
-        player.review_visibility = true;
-        player.loaded.clear();
-        player.far_loaded.clear();
-        player.far_overlay = None;
-        player.far_pending.clear();
-        player.far_unload.clear();
-        if self.horizon.is_some() {
-            let footprint = (2 * usize::from(self.distances.horizon_view_distance) + 1).pow(2);
-            player.far_loaded.reserve(footprint);
-            player.far_pending.reserve(footprint);
-            player.far_unload.reserve(footprint);
-        }
-        player.pending_cols.clear();
-        player.seen.clear();
-        player.seen_entities.clear();
-        player.center = None;
-        player.spawn = spawn;
-        player.send(p::spawn_point(spawn));
-        if player.xp > 0 {
-            player.send_xp();
-        }
-        player.send(player.abilities());
-        player.send(p::health(player.hp, 20, 5.));
-        player.send(p::game_state(if self.weather { 1 } else { 2 }, 0.));
-        player.send(p::list_add(
-            player.identity.uuid,
-            &player.identity.name,
-            player.mode,
-        ));
-        for peers in self.players.chunks(128) {
-            player.send(p::list_add_many(
-                peers
-                    .iter()
-                    .map(|p| (p.identity.uuid, p.identity.name.as_str(), p.mode)),
-            ));
-        }
-        self.broadcast(p::list_add(
-            player.identity.uuid,
-            &player.identity.name,
-            player.mode,
-        ));
-        for (i, item) in player.inv.slots.iter().enumerate() {
-            if item.is_some() {
-                player.send(p::slot(0, i as i16, *item));
-            }
-        }
-        player.send(p::slot(-1, -1, player.inv.cursor));
-        player.teleport(spawn);
-        self.players.push(*player);
-        self.notify_script(self.players.len() - 1, "join", 0);
-    }
     pub(super) fn notify_script(&mut self, i: usize, kind: &'static str, block: u16) {
         if self.scripts.is_some() && self.events.len() < 256 {
             let p = &self.players[i];
@@ -504,7 +429,9 @@ impl Room {
             &mut self.players,
             self.tier,
         );
-        let changed = self.targets.refresh(&self.players,self.tier,self.world.block_revision);
+        let changed = self
+            .targets
+            .refresh(&self.players, self.tier, self.world.block_revision);
         // Generated columns can arrive or be evicted independently of block edits.
         let review_all = changed || self.generation.is_some();
         let (tier, tick, world, targets) = (self.tier, self.tick, &self.world, &self.targets);

@@ -14,8 +14,12 @@ use super::{
 };
 use crate::world::anvil::structures::{Family, StructureFile};
 use crate::world::arena::{Column, ColumnPos};
+mod density_tiles;
 mod mines;
 mod neighbors;
+mod ore_plan;
+mod pieces;
+mod primer_region;
 mod raw;
 use raw::{Raw, material_solid, opacity, surface};
 mod decoration;
@@ -171,6 +175,7 @@ impl DirtyBlocks {
 }
 
 struct Neighbors<'a> {
+    ore_plan: Option<&'a ore_plan::OrePlan>,
     origin: ColumnPos,
     columns: [Option<raw::ColumnAccess<'a>>; 16],
     dirty: [DirtyBlocks; 16],

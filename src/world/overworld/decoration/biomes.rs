@@ -1,3 +1,4 @@
+mod prefix;
 use super::{
     DecorationWorld, decorate_ground,
     plants::{Plant, PlantWorld},
@@ -19,69 +20,8 @@ pub trait BiomeWorld: PlantWorld + DecorationWorld {
     fn tick_spring(&mut self, pos: Pos, fluid: u16, random: &mut JavaRandom);
 }
 
-#[derive(Clone, Copy, Debug)]
-#[repr(u8)]
-pub enum Biome {
-    ExtremeHills = 3,
-    ExtremeHillsEdge = 20,
-    ExtremeHillsPlus = 34,
-    Savanna = 35,
-    SavannaPlateau = 36,
-    Mesa = 37,
-    MesaPlateauF = 38,
-    MesaPlateau = 39,
-    ExtremeHillsM = 131,
-    ExtremeHillsPlusM = 162,
-    SavannaM = 163,
-    SavannaPlateauM = 164,
-    MesaBryce = 165,
-    MesaPlateauFM = 166,
-    MesaPlateauM = 167,
-    Plains = 1,
-    SunflowerPlains = 129,
-    FlowerForest = 132,
-    Ocean = 0,
-    Desert = 2,
-    Forest = 4,
-    Taiga = 5,
-    Swamp = 6,
-    River = 7,
-    FrozenOcean = 10,
-    FrozenRiver = 11,
-    IcePlains = 12,
-    IceMountains = 13,
-    IcePlainsSpikes = 140,
-    MushroomIsland = 14,
-    MushroomShore = 15,
-    Beach = 16,
-    DesertHills = 17,
-    ForestHills = 18,
-    Jungle = 21,
-    JungleHills = 22,
-    JungleEdge = 23,
-    JungleM = 149,
-    JungleEdgeM = 151,
-    TaigaHills = 19,
-    MegaTaiga = 32,
-    MegaTaigaHills = 33,
-    MegaSpruceTaiga = 160,
-    MegaSpruceTaigaHills = 161,
-    DeepOcean = 24,
-    StoneBeach = 25,
-    ColdBeach = 26,
-    BirchForest = 27,
-    BirchForestHills = 28,
-    RoofedForest = 29,
-    RoofedForestM = 157,
-    ColdTaiga = 30,
-    ColdTaigaHills = 31,
-    DesertM = 130,
-    TaigaM = 133,
-    SwampM = 134,
-    BirchForestM = 155,
-    BirchForestHillsM = 156,
-    ColdTaigaM = 158,
-}
+pub use kinds::Biome;
+mod kinds;
 
 fn column(r: &mut JavaRandom, [x, z]: [i32; 2]) -> [i32; 2] {
     [x.wrapping_add(r.bounded(16)), z.wrapping_add(r.bounded(16))]
@@ -194,70 +134,6 @@ fn flower_noise(x: i32, z: i32, scale: f64) -> f64 {
         .sample(f64::from(x) / scale, f64::from(z) / scale)
 }
 impl Biome {
-    pub fn from_id(id: u8) -> Option<Self> {
-        Some(match id {
-            0 => Self::Ocean,
-            3 => Self::ExtremeHills,
-            20 => Self::ExtremeHillsEdge,
-            34 => Self::ExtremeHillsPlus,
-            35 => Self::Savanna,
-            36 => Self::SavannaPlateau,
-            37 => Self::Mesa,
-            38 => Self::MesaPlateauF,
-            39 => Self::MesaPlateau,
-            131 => Self::ExtremeHillsM,
-            162 => Self::ExtremeHillsPlusM,
-            163 => Self::SavannaM,
-            164 => Self::SavannaPlateauM,
-            165 => Self::MesaBryce,
-            166 => Self::MesaPlateauFM,
-            167 => Self::MesaPlateauM,
-            1 => Self::Plains,
-            129 => Self::SunflowerPlains,
-            132 => Self::FlowerForest,
-            2 => Self::Desert,
-            4 => Self::Forest,
-            5 => Self::Taiga,
-            6 => Self::Swamp,
-            7 => Self::River,
-            10 => Self::FrozenOcean,
-            11 => Self::FrozenRiver,
-            12 => Self::IcePlains,
-            13 => Self::IceMountains,
-            140 => Self::IcePlainsSpikes,
-            14 => Self::MushroomIsland,
-            15 => Self::MushroomShore,
-            16 => Self::Beach,
-            17 => Self::DesertHills,
-            18 => Self::ForestHills,
-            21 => Self::Jungle,
-            22 => Self::JungleHills,
-            23 => Self::JungleEdge,
-            149 => Self::JungleM,
-            151 => Self::JungleEdgeM,
-            19 => Self::TaigaHills,
-            32 => Self::MegaTaiga,
-            33 => Self::MegaTaigaHills,
-            160 => Self::MegaSpruceTaiga,
-            161 => Self::MegaSpruceTaigaHills,
-            24 => Self::DeepOcean,
-            25 => Self::StoneBeach,
-            26 => Self::ColdBeach,
-            27 => Self::BirchForest,
-            28 => Self::BirchForestHills,
-            29 => Self::RoofedForest,
-            157 => Self::RoofedForestM,
-            30 => Self::ColdTaiga,
-            31 => Self::ColdTaigaHills,
-            130 => Self::DesertM,
-            133 => Self::TaigaM,
-            134 => Self::SwampM,
-            155 => Self::BirchForestM,
-            156 => Self::BirchForestHillsM,
-            158 => Self::ColdTaigaM,
-            _ => return None,
-        })
-    }
     /// BiomeGenBase.decorate for the selected biome, including the
     /// BiomeGenDesert override. Mutated desert delegates only the decorator.
     pub fn decorate(
@@ -267,18 +143,7 @@ impl Biome {
         r: &mut JavaRandom,
         chunk: [i32; 2],
     ) {
-        let owner = match self {
-            Self::DesertM => 2,
-            Self::JungleM => 21,
-            Self::JungleEdgeM => 23,
-            Self::SwampM => 6,
-            Self::TaigaM => 5,
-            Self::ColdTaigaM => 30,
-            Self::BirchForestM => 27,
-            Self::BirchForestHillsM => 28,
-            Self::RoofedForestM => 29,
-            _ => self as u8,
-        };
+        let (owner, tulips) = self.before_ores(w, r, chunk);
         let ocean_or_river = matches!(owner, 0 | 7 | 10 | 11 | 24);
         let hills = matches!(owner, 3 | 20 | 34 | 131 | 162);
         let savanna = matches!(owner, 35 | 36 | 163 | 164);
@@ -287,48 +152,12 @@ impl Biome {
         let jungle_decorate = matches!(self, Self::Jungle | Self::JungleHills | Self::JungleEdge);
         let base = chunk.map(|n| n.wrapping_mul(16).wrapping_add(8));
         let forest = matches!(owner, 4 | 18 | 27 | 28 | 29 | 132);
-        if owner == 29 {
-            super::roofed::grove(w, r, base);
-        }
         let mutated = matches!(self, Self::BirchForestM | Self::BirchForestHillsM);
-        if forest && !mutated {
-            super::forest::double_flowers(w, r, base, if owner == 132 { 2 } else { 0 });
-        }
         let plains = matches!(self, Self::Plains | Self::SunflowerPlains);
-        let tulips = plains && flower_noise(base[0], base[1], 200.) < -0.8;
-        if plains && !tulips {
-            for _ in 0..7 {
-                super::forest::double_patch(w, r, base, 2);
-            }
-        }
-        if matches!(self, Self::SunflowerPlains) {
-            for _ in 0..10 {
-                super::forest::double_patch(w, r, base, 0);
-            }
-        }
         let mega = matches!(owner, 32 | 33 | 160 | 161);
         let taiga = mega || matches!(owner, 5 | 19 | 30 | 31);
-        if mega {
-            for _ in 0..r.bounded(3) {
-                let [x, z] = column(r, base);
-                super::huge::mossy_rock(w, r, [x, w.height(x, z), z]);
-            }
-        }
         let swamp = owner == 6;
         let ice = matches!(owner, 12 | 13 | 140);
-        if matches!(self, Self::IcePlainsSpikes) {
-            super::ice::decorate(w, r, base);
-        }
-        if taiga && !matches!(self, Self::TaigaM | Self::ColdTaigaM) {
-            for _ in 0..7 {
-                super::forest::double_patch(w, r, base, 3);
-            }
-        }
-        if matches!(owner, 35 | 36) {
-            for _ in 0..7 {
-                super::forest::double_patch(w, r, base, 2);
-            }
-        }
         decorate_ground(w, r, chunk, owner);
         // Counts in BiomeDecorator field order (after trees, the passes run
         // flowers, grass, dead bushes, lilies, mushrooms, reeds and cacti).

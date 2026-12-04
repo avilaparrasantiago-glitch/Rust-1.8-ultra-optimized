@@ -6,41 +6,8 @@ pub use carvers::Carver;
 pub(crate) use column::pack;
 pub use noise::Octaves;
 
-pub struct JavaRandom(u64);
-
-impl JavaRandom {
-    pub fn new(seed: i64) -> Self {
-        Self((seed as u64 ^ 0x5deece66d) & ((1 << 48) - 1))
-    }
-
-    pub(crate) fn bits(&mut self, count: u32) -> u32 {
-        self.0 = self.0.wrapping_mul(0x5deece66d).wrapping_add(11) & ((1 << 48) - 1);
-        (self.0 >> (48 - count)) as u32
-    }
-
-    pub(crate) fn long(&mut self) -> i64 {
-        let upper = i64::from(self.bits(32)) << 32;
-        upper.wrapping_add(i64::from(self.bits(32) as i32))
-    }
-
-    pub(crate) fn double(&mut self) -> f64 {
-        let high = u64::from(self.bits(26)) << 27;
-        (high | u64::from(self.bits(27))) as f64 / (1u64 << 53) as f64
-    }
-
-    pub(crate) fn bounded(&mut self, bound: i32) -> i32 {
-        loop {
-            let bits = self.bits(31) as i32;
-            if bound & (bound - 1) == 0 {
-                return ((i64::from(bits) * i64::from(bound)) >> 31) as i32;
-            }
-            let value = bits % bound;
-            if (bits - value).wrapping_add(bound - 1) >= 0 {
-                return value;
-            }
-        }
-    }
-}
+mod random;
+pub use random::JavaRandom;
 
 pub fn rectangles<const N: usize>(mut bytes: &'static [u8]) -> [&'static [u8]; N] {
     std::array::from_fn(|_| {

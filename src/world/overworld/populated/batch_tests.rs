@@ -68,6 +68,27 @@ fn exploration_population_timing() -> io::Result<()> {
 }
 
 #[test]
+fn regional_primers_match_single_columns_at_tile_and_noise_boundaries() {
+    for (seed, x, z) in [
+        (12345, -8, -4),
+        (-9581, 6126, -6132),
+        (7, 1_874_987, -1_874_990),
+    ] {
+        let provider = Arc::new(Overworld::new(seed));
+        let positions: Vec<_> = (x..x + 8)
+            .flat_map(|cx| (z..z + 4).map(move |cz| (cx, cz)))
+            .collect();
+        let regional = Population::primer_builder(provider.clone(), &positions);
+        for pos in [(x, z), (x + 3, z + 2), (x + 4, z + 1), (x + 7, z + 3)] {
+            let raw = regional(pos);
+            let (states, biomes) = provider.primer(pos.0, pos.1);
+            assert!(raw.states == states, "seed {seed}, column {pos:?}");
+            assert_eq!(raw.biomes, biomes);
+        }
+    }
+}
+
+#[test]
 fn disjoint_population_windows_match_sequential_records() -> io::Result<()> {
     let owners = [(-5, 0), (4, 0), (5, 0)];
     let positions: Vec<_> = owners

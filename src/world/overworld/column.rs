@@ -37,19 +37,24 @@ impl Overworld {
     pub(super) fn primer(&self, cx: i32, cz: i32) -> (Vec<u16>, [u8; 256]) {
         let ids = self.biomes.blocks(cx * 16, cz * 16, 16, 16);
         let biomes = self.biomes.quarter(cx * 4 - 2, cz * 4 - 2, 10, 10);
-        self.primer_with_biomes(cx, cz, &ids, &biomes)
+        let states = self.terrain_with_biomes(cx, cz, &biomes);
+        self.finish_primer(cx, cz, &ids, states, None)
     }
-    pub(super) fn primer_with_biomes(
+    pub(super) fn finish_primer(
         &self,
         cx: i32,
         cz: i32,
         ids: &[i32],
-        quarter: &[i32],
+        mut states: Vec<u16>,
+        region: Option<&crate::world::generation::carvers::CarvingRegion>,
     ) -> (Vec<u16>, [u8; 256]) {
-        let mut states = self.terrain_with_biomes(cx, cz, quarter);
         self.replace_blocks_for_biome(cx, cz, ids, &mut states);
-        for phase in [super::Carver::Caves, super::Carver::Ravine] {
-            phase.carve(self.seed, cx, cz, &mut states, ids);
+        if let Some(region) = region {
+            region.carve(cx, cz, &mut states, ids);
+        } else {
+            for phase in [super::Carver::Caves, super::Carver::Ravine] {
+                phase.carve(self.seed, cx, cz, &mut states, ids);
+            }
         }
         if self.structures {
             self.desert_temple(cx, cz, &mut states);

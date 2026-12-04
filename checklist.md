@@ -19,7 +19,7 @@
 - [x] T2.3 · Filter entities by frustum and voxel occlusion, adjusting update cadence based on distance.
 - [x] T2.4a · Reproduce biomes, terrain relief, surface blocks, and spawn point for the Overworld DEFAULT generator.
 - [x] T2.4b · Overworld carving, structure pieces, and per-biome population (villages, passive animals, ice, and snow verified on 2026-11-27).
-- [ ] T2.4b-1b · Parallel primers, ordered decoration and incremental heights verified. Five-process cold medians were `1.799 ms/col` in default release and `2.058 ms/col` without LTO. The target remains `< 1.2 ms/col`.
+- [x] T2.4b-1b · Regional primers, ordered decoration, height/light and reference digests verified. The unchanged release gate passed 10/10 isolated runs. Cold median was `0.996 ms/col` and maximum was `1.129 ms/col` on the i3-1005G1.
 - [x] T2.4c · Deliver terrain during exploration, persist worlds and edits across restarts, and benchmark exploration cost.
 - [x] T2.4d · Generate Nether terrain, caves, fortresses, and decorations, preserving chests and spawners on reopen.
 - [x] T2.4e · Generate the End island, obsidian pillars, crystals, arrival platform, and initial Ender Dragon spawn.
@@ -68,7 +68,7 @@
 - [x] Enforce signed forwarding on public listeners, reject replay nonces, and connect NATS chat and Redis heartbeats.
 - [ ] Verify zero heap allocations across the full simulation tick after warm-up and measure `p99`, ticks exceeding 50 ms, and resource usage under load.
 - [ ] Quantify bandwidth savings from packet batching and entity visibility culling under load.
-- [ ] Verify RAM arena instantiation in under 2 ms, complete Anvil persistence, achieve `< 1.2 ms/col` generation/population with the lock-free 2-wave `rayon` pipeline. Far-horizon streaming up to 64 chunks (1,024 blocks) passed T2.4f verification.
+- [ ] Complete Anvil persistence. Instantiation of an arena from an 81-column template already in RAM measured 112.75 ns in release. Cold generation/population passed the T2.4b-1b gate and the 64-chunk horizon passed T2.4f verification.
 - [ ] Complete full Protocol 47 compatibility and gameplay parity with 1.8.8 and 1.8.9 clients, including Eye of Ender throws.
 - [ ] Validate Nether population and loot tables against independent official server fixtures.
 - [ ] Document version, artifact SHA-1, seed, coordinates, and population order for every reference world, including negative seeds and rare structures.

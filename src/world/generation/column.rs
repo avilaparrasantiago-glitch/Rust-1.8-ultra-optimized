@@ -29,6 +29,22 @@ fn write_sky(blocks: &[u16], sky: &mut [u8; 256], plane: &mut [u8; 2048]) {
     }
 }
 
+fn pack_eight<const WIDTH: usize>(blocks: &[u16], slots: &[u16], indices: &mut Vec<u8>) {
+    indices.resize(blocks.len() / 8 * WIDTH, 0);
+    for (group, bytes) in blocks
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(indices.as_chunks_mut::<WIDTH>().0.iter_mut())
+    {
+        let mut word = 0u64;
+        for (i, &state) in group.iter().enumerate() {
+            word |= u64::from(slots[usize::from(state)]) << (i * WIDTH);
+        }
+        bytes.copy_from_slice(&word.to_le_bytes()[..WIDTH]);
+    }
+}
+
 pub(crate) fn pack(states: &[u16], biomes: [u8; 256]) -> Column {
     let mut sections = BTreeMap::new();
     let mut sky = [15u8; 256];
@@ -54,15 +70,27 @@ pub(crate) fn pack(states: &[u16], biomes: [u8; 256]) -> Column {
             for (slot, &state) in palette.iter().enumerate() {
                 slots[usize::from(state)] = slot as u16;
             }
-            let mut word = 0u32;
-            let mut bits = 0;
-            for &state in blocks {
-                word |= u32::from(slots[usize::from(state)]) << bits;
-                bits += width;
-                while bits >= 8 {
-                    indices.push(word as u8);
-                    word >>= 8;
-                    bits -= 8;
+            match width {
+                1 => pack_eight::<1>(blocks, &slots, &mut indices),
+                2 => pack_eight::<2>(blocks, &slots, &mut indices),
+                3 => pack_eight::<3>(blocks, &slots, &mut indices),
+                4 => pack_eight::<4>(blocks, &slots, &mut indices),
+                5 => pack_eight::<5>(blocks, &slots, &mut indices),
+                6 => pack_eight::<6>(blocks, &slots, &mut indices),
+                7 => pack_eight::<7>(blocks, &slots, &mut indices),
+                8 => pack_eight::<8>(blocks, &slots, &mut indices),
+                _ => {
+                    let mut word = 0u32;
+                    let mut bits = 0;
+                    for &state in blocks {
+                        word |= u32::from(slots[usize::from(state)]) << bits;
+                        bits += width;
+                        while bits >= 8 {
+                            indices.push(word as u8);
+                            word >>= 8;
+                            bits -= 8;
+                        }
+                    }
                 }
             }
         }
@@ -84,5 +112,28 @@ pub(crate) fn pack(states: &[u16], biomes: [u8; 256]) -> Column {
         biomes,
         packet: OnceLock::new(),
         nbt: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn packing_preserves_each_slot_for_all_palette_widths() {
+        let mut states = vec![0; 65536];
+        for width in 0..=12 {
+            let count = 1usize << width;
+            for (i, s) in states[..4096].iter_mut().enumerate() {
+                *s = (((i * 199 + 13) % count) as u16)
+                    .wrapping_mul(13)
+                    .wrapping_add(1);
+            }
+            let col = pack(&states, [1; 256]);
+            let section = &col.sections[&0];
+            assert_eq!(section.indices.len(), 512 * width);
+            for (i, &expected) in states[..4096].iter().enumerate() {
+                assert_eq!(section.state(i), expected, "width {width}, offset {i}");
+            }
+        }
     }
 }

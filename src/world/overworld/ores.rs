@@ -1,3 +1,4 @@
+mod raster;
 use super::{JavaRandom, carvers::trig};
 use std::f32::consts::PI;
 
@@ -22,6 +23,11 @@ struct Sphere {
 }
 
 fn spheres(random: &mut JavaRandom, [x, y, z]: [i32; 3], size: i32, mut add: impl FnMut(Sphere)) {
+    let (a, b) = endpoints(random, [x, y, z], size);
+    sample_spheres(random, a, b, size, &mut add);
+}
+
+fn endpoints(random: &mut JavaRandom, [x, y, z]: [i32; 3], size: i32) -> ([f64; 3], [f64; 3]) {
     let angle = random.float() * PI;
     let x = x.wrapping_add(8) as f32;
     let z = z.wrapping_add(8) as f32;
@@ -37,11 +43,42 @@ fn spheres(random: &mut JavaRandom, [x, y, z]: [i32; 3], size: i32, mut add: imp
         f64::from(y + random.bounded(3) - 2),
         f64::from(z - dz),
     ];
-    for i in 0..size {
+    (a, b)
+}
+
+fn sample_spheres(
+    random: &mut JavaRandom,
+    a: [f64; 3],
+    b: [f64; 3],
+    size: i32,
+    mut add: impl FnMut(Sphere),
+) {
+    use std::sync::OnceLock;
+    type Phases = [[(f64, f64); 33]; 34];
+    static PHASES: OnceLock<Phases> = OnceLock::new();
+    let phase = |i: i32, size: i32| {
         let t = i as f32 / size as f32;
-        let center = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f64::from(t));
+        (f64::from(t), f64::from(trig(PI * t, false) + 1.))
+    };
+    let phases = PHASES.get_or_init(|| {
+        std::array::from_fn(|size| {
+            std::array::from_fn(|i| {
+                if i < size {
+                    phase(i as i32, size as i32)
+                } else {
+                    (0., 0.)
+                }
+            })
+        })
+    });
+    let delta: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+    for i in 0..size {
+        let (t, diameter) = phases
+            .get(size as usize)
+            .map_or_else(|| phase(i, size), |row| row[i as usize]);
+        let center = std::array::from_fn(|k| a[k] + delta[k] * t);
         let scale = random.double() * f64::from(size) / 16.;
-        let radius = (f64::from(trig(PI * t, false) + 1.) * scale + 1.) / 2.;
+        let radius = (diameter * scale + 1.) / 2.;
         add(Sphere { center, radius });
     }
 }
@@ -109,28 +146,16 @@ pub fn generate_ores(
 pub(super) fn populate_ores(
     random: &mut JavaRandom,
     chunk: [i32; 2],
+    highest_stone: i32,
     mut replace: impl FnMut([i32; 3], u16),
 ) {
     ore_attempts(random, chunk, |rng, pos, size, state| {
-        let mut visible = [Sphere::default(); 33]; // largest DEFAULT vein
-        let mut count = 0;
-        spheres(rng, pos, size, |sphere| {
-            if visible[..count]
-                .iter()
-                .rev()
-                .any(|outer| outer.contains(sphere))
-            {
-                return;
-            }
-            // Larger spheres frequently enclose the most recent ones.
-            while count > 0 && sphere.contains(visible[count - 1]) {
-                count -= 1;
-            }
-            visible[count] = sphere;
-            count += 1;
-        });
-        for sphere in &visible[..count] {
-            sphere.visit(|p| replace(p, state));
+        let (a, b) = endpoints(rng, pos, size);
+        // The lowest vein center is y-2 and its radius is below three.
+        if pos[1] - 5 > highest_stone {
+            rng.advance(2 * size as usize);
+        } else {
+            raster::sample(rng, a, b, size, state, &mut replace);
         }
     });
 }
@@ -175,6 +200,29 @@ fn ore_attempts(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn optimized_veins_match_vanilla_across_seeds_and_world_coordinates() {
+        for (seed, chunk) in [
+            (0, [0, 0]),
+            (-9581, [-12, 8]),
+            (345, [1_874_998, -1_874_998]),
+        ] {
+            let mut a = JavaRandom::new(seed);
+            let mut b = a.clone();
+            let mut actual = BTreeMap::new();
+            let mut expected = BTreeMap::new();
+            let replace = |map: &mut BTreeMap<[i32; 3], u16>, pos: [i32; 3], ore| {
+                if (0..=96).contains(&pos[1]) && map.get(&pos).copied().unwrap_or(16) >> 4 == 1 {
+                    map.insert(pos, ore);
+                }
+            };
+            generate_ores(&mut a, chunk, |p, s| replace(&mut expected, p, s));
+            populate_ores(&mut b, chunk, 96, |p, s| replace(&mut actual, p, s));
+            assert!(actual == expected, "seed {seed}, chunk {chunk:?}");
+            assert_eq!(a.long(), b.long());
+        }
+    }
 
     #[test]
     fn official_ores_in_loaded_neighbors() {

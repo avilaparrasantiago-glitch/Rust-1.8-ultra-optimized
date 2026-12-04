@@ -123,3 +123,24 @@ The release room fixture used simulation/view distances 8/64, eight sessions and
 Locked workspace check and Clippy with warnings denied passed. Nextest passed all 108 active tests in 30.143 seconds, with six opt-in tests skipped in this run. The separate Protocol 47 TCP suite passed all 17 tests in 23.953 seconds. The opt-in cold latency gate is recorded under T2.4b-1b above.
 
 The population changes are in local commit `195e7de9`. The outstanding generation criterion is the cold median below 1.2 ms/column with the reference digest intact.
+
+## 2026-12-04 · T2.4b-1b · Cold populated Overworld columns
+
+The acceptance workload starts with an empty population cache, requests the original 12 × 12 square and times the call that returns the 144 packed columns. The call builds 324 primers and decorates 225 owners with structures enabled. Seed, timer boundaries, 1.2 ms threshold, reference vectors and expected SHA-256 are unchanged from the previous measurement.
+
+1. The primer region shares biome samples, density rays and cave and ravine trajectories between neighboring chunks. Each destination replays the original tunnel cutoffs, liquid checks and fork order. Noise tiles fall back to individual chunk coordinates at Java's 24-bit rebase boundaries.
+2. Terrain interpolation samples all octaves at every corner that can affect a surface crossing. Bounds on the remaining octave amplitudes allow uniform stone, water and air slabs to be filled directly. Surface generation preserves rejected Java random draws, including the rare bedrock rejection case.
+3. Ore geometry runs independently when its incoming random state can be checked at application time. Overlapping canopies in roofed forests use the live stream. All writes still test the current block and commit in reference order. The four-color regression continues to reproduce the different block at `(-24, 1, -5)` if all writes are reordered.
+4. Generated section indices are packed eight at a time for widths up to eight bits. Wider palettes use the general encoder. A regression reconstructs every one of the 4,096 slots at each palette width from zero through twelve.
+
+Verification used the existing Intel Core i3-1005G1 (two cores, four logical processors), Windows build 26100 and Rust 1.100.1 for x86_64-pc-windows-gnu. The repository release profile uses ThinLTO and one codegen unit. The locked workspace check and Clippy with warnings denied passed. Nextest passed all 113 active tests in 36.553 seconds. Six opt-in measurements were excluded from that run. New comparisons cover regional and single-column generation, the world border, the noise rebase boundary, clipped versus full-height density, ore placement and exact RNG continuation.
+
+The ten isolated fresh-process runs measured 0.988, 0.999, 1.078, 0.978, 1.127, 0.977, 1.092, 0.992, 0.964 and 1.129 ms/column. All ten passed both assertions. The median fell from 1.799 to 0.996 ms/column and the maximum was 1.129. The reference digest was `9b71c95a263204c4af5bb815a8aa847856d6460bcd37ba8a4f06b01ba7db23af`.
+
+A separate ten-process series overlapped the debug build and TCP verification on the same two-core CPU. Six runs exceeded the threshold (range 1.126–2.874 ms/column) and all ten retained the digest. The Protocol 47 suite subsequently finished with 17/17 passes in 29.439 seconds against the freshly built debug server.
+
+Criterion measured **135.37 ms per cold batch** (95% interval 134.13–138.28 ms) and **10.034 ms per cached batch** (9.907–10.175 ms). The cold point estimate corresponds to 0.940 ms/column. A request for just one column generates its own halo. The first response took 18.339 ms, followed by 64 adjacent requests with p50 3.564 ms, p95 6.158 ms and p99 6.904 ms. These are separate workloads.
+
+The release room measurement covered eight sessions and 160 measured ticks after warm-up. It recorded 3,328 distant deliveries, zero room-thread allocations, zero 50 ms overruns and a maximum tick of 2.407 ms. A separate sampled CPU flamegraph of the cold batch attributed the largest engine sample counts to surface/primer completion, ore placement, octave sampling and tunnel replay. Profiling added enough overhead for that run to take 1.236 ms/column. It passed the digest and missed the strict timing assertion.
+
+The separate release Criterion benchmark instantiated a room world from an 81-column template already resident in RAM in 112.75 ns (95% interval 111.23–113.68 ns). Template creation and file loading occur outside this measurement.

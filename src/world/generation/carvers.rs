@@ -1,5 +1,7 @@
+mod tracks;
 use super::JavaRandom;
 use std::{f32::consts::PI, sync::OnceLock};
+pub(in crate::world) use tracks::CarvingRegion;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Carver {
@@ -55,167 +57,120 @@ impl Carver {
         };
         for x in cx - 8..=cx + 8 {
             for z in cz - 8..=cz + 8 {
-                let mut r = JavaRandom::new(
-                    seed ^ i64::from(x).wrapping_mul(mx) ^ i64::from(z).wrapping_mul(mz),
-                );
-                let systems = match self {
-                    Self::Ravine => i32::from(r.bounded(50) == 0),
-                    _ => {
-                        let a = r.bounded(if self == Self::Nether { 10 } else { 15 });
-                        let b = r.bounded(a + 1);
-                        let count = r.bounded(b + 1);
-                        if r.bounded(if self == Self::Nether { 5 } else { 7 }) == 0 {
-                            count
-                        } else {
-                            0
-                        }
-                    }
-                };
-                for _ in 0..systems {
-                    let px = x * 16 + r.bounded(16);
-                    let py = match self {
-                        Self::Ravine => {
-                            let cap = r.bounded(40) + 8;
-                            r.bounded(cap) + 20
-                        }
-                        Self::Caves => {
-                            let cap = r.bounded(120) + 8;
-                            r.bounded(cap)
-                        }
-                        Self::Nether => r.bounded(128),
-                    };
-                    let pz = z * 16 + r.bounded(16);
-                    let point = [px, py, pz].map(f64::from);
-                    let mut count = 1;
-                    if self != Self::Ravine && r.bounded(4) == 0 {
-                        let seed = r.long();
-                        let width = 1. + r.float() * 6.;
-                        target.tunnel(
-                            seed,
-                            Tunnel {
-                                point,
-                                width,
-                                yaw: 0.,
-                                pitch: 0.,
-                                start: -1,
-                                end: -1,
-                                stretch: 0.5,
-                            },
-                        );
-                        count += r.bounded(4);
-                    }
-                    for _ in 0..count {
-                        let yaw = r.float() * PI * 2.;
-                        let pitch = (r.float() - 0.5) * 2. / 8.;
-                        let mut width = r.float() * 2. + r.float();
-                        if self == Self::Caves && r.bounded(10) == 0 {
-                            width *= r.float() * r.float() * 3. + 1.;
-                        }
-                        if self != Self::Caves {
-                            width *= 2.;
-                        }
-                        let stretch = match self {
-                            Self::Nether => 0.5,
-                            Self::Ravine => 3.,
-                            _ => 1.,
-                        };
-                        target.tunnel(
-                            r.long(),
-                            Tunnel {
-                                point,
-                                width,
-                                yaw,
-                                pitch,
-                                start: 0,
-                                end: 0,
-                                stretch,
-                            },
-                        );
-                    }
+                self.source(seed, (mx, mz), x, z, |seed, path| target.tunnel(seed, path));
+            }
+        }
+    }
+
+    fn source(
+        self,
+        seed: i64,
+        (mx, mz): (i64, i64),
+        x: i32,
+        z: i32,
+        mut visit: impl FnMut(i64, Tunnel),
+    ) {
+        let mut r =
+            JavaRandom::new(seed ^ i64::from(x).wrapping_mul(mx) ^ i64::from(z).wrapping_mul(mz));
+        let systems = match self {
+            Self::Ravine => i32::from(r.bounded(50) == 0),
+            _ => {
+                let a = r.bounded(if self == Self::Nether { 10 } else { 15 });
+                let b = r.bounded(a + 1);
+                let count = r.bounded(b + 1);
+                if r.bounded(if self == Self::Nether { 5 } else { 7 }) == 0 {
+                    count
+                } else {
+                    0
                 }
+            }
+        };
+        for _ in 0..systems {
+            let px = x * 16 + r.bounded(16);
+            let py = match self {
+                Self::Ravine => {
+                    let cap = r.bounded(40) + 8;
+                    r.bounded(cap) + 20
+                }
+                Self::Caves => {
+                    let cap = r.bounded(120) + 8;
+                    r.bounded(cap)
+                }
+                Self::Nether => r.bounded(128),
+            };
+            let pz = z * 16 + r.bounded(16);
+            let point = [px, py, pz].map(f64::from);
+            let mut count = 1;
+            if self != Self::Ravine && r.bounded(4) == 0 {
+                let seed = r.long();
+                let width = 1. + r.float() * 6.;
+                visit(
+                    seed,
+                    Tunnel {
+                        point,
+                        width,
+                        yaw: 0.,
+                        pitch: 0.,
+                        start: -1,
+                        end: -1,
+                        stretch: 0.5,
+                    },
+                );
+                count += r.bounded(4);
+            }
+            for _ in 0..count {
+                let yaw = r.float() * PI * 2.;
+                let pitch = (r.float() - 0.5) * 2. / 8.;
+                let mut width = r.float() * 2. + r.float();
+                if self == Self::Caves && r.bounded(10) == 0 {
+                    width *= r.float() * r.float() * 3. + 1.;
+                }
+                if self != Self::Caves {
+                    width *= 2.;
+                }
+                let stretch = match self {
+                    Self::Nether => 0.5,
+                    Self::Ravine => 3.,
+                    _ => 1.,
+                };
+                visit(
+                    r.long(),
+                    Tunnel {
+                        point,
+                        width,
+                        yaw,
+                        pitch,
+                        start: 0,
+                        end: 0,
+                        stretch,
+                    },
+                );
             }
         }
     }
 }
 impl Target<'_> {
-    fn tunnel(&mut self, seed: i64, mut t: Tunnel) {
-        let mut r = JavaRandom::new(seed);
-        if t.end <= 0 {
-            t.end = 112 - r.bounded(28);
-        }
-        let chamber = t.start == -1;
-        if chamber {
-            t.start = t.end / 2;
-        }
-        let ravine = self.kind == Carver::Ravine;
-        let mut weights = [0f32; 256];
-        let (fork, gentle) = if ravine {
-            let mut w = 1.;
-            for (y, slot) in weights.iter_mut().enumerate() {
-                if y == 0 || r.bounded(3) == 0 {
-                    w = 1. + r.float() * r.float();
-                }
-                *slot = w * w;
-            }
-            (-1, false)
-        } else {
-            (r.bounded(t.end / 2) + t.end / 4, r.bounded(6) == 0)
-        };
-        let (mut yaw_d, mut pitch_d) = (0., 0.);
-        for step in t.start..t.end {
-            let mut radius =
-                1.5 + f64::from(trig(step as f32 * PI / t.end as f32, false) * t.width);
-            let mut height = radius * t.stretch;
-            if ravine {
-                radius *= f64::from(r.float()) * 0.25 + 0.75;
-                height *= f64::from(r.float()) * 0.25 + 0.75;
-            }
-            let horiz = trig(t.pitch, true);
-            t.point[0] += f64::from(trig(t.yaw, true) * horiz);
-            t.point[1] += f64::from(trig(t.pitch, false));
-            t.point[2] += f64::from(trig(t.yaw, false) * horiz);
-            t.pitch *= if gentle { 0.92 } else { 0.7 };
-            let drift = if ravine { 0.05 } else { 0.1 };
-            t.pitch += pitch_d * drift;
-            t.yaw += yaw_d * drift;
-            pitch_d *= if ravine { 0.8 } else { 0.9 };
-            yaw_d *= if ravine { 0.5 } else { 0.75 };
-            pitch_d += r.wobble() * 2.;
-            yaw_d += r.wobble() * 4.;
-            if !chamber && step == fork && t.width > 1. {
-                for turn in [-PI / 2., PI / 2.] {
-                    let seed = r.long();
-                    self.tunnel(
-                        seed,
-                        Tunnel {
-                            width: r.float() * 0.5 + 0.5,
-                            yaw: t.yaw + turn,
-                            pitch: t.pitch / 3.,
-                            start: step,
-                            stretch: 1.,
-                            ..t
-                        },
-                    );
-                }
-                return;
-            }
-            if !chamber && r.bounded(4) == 0 {
-                continue;
-            }
-            let dx = t.point[0] - f64::from(self.x + 8);
-            let dz = t.point[2] - f64::from(self.z + 8);
-            if dx * dx + dz * dz - f64::from(t.end - step).powi(2)
-                > f64::from(t.width + 18.).powi(2)
-            {
-                return;
-            }
-            if dx.abs() > 16. + 2. * radius || dz.abs() > 16. + 2. * radius {
-                continue;
-            }
-            if self.excavate(t.point, radius, height, &weights) && chamber {
-                break;
+    fn tunnel(&mut self, seed: i64, path: Tunnel) {
+        let (branches, _) = tracks::trace(self.kind, seed, path, |step, weights| {
+            self.visit(step, weights)
+        });
+        if let Some(branches) = branches {
+            for (seed, branch) in branches {
+                self.tunnel(seed, branch);
             }
         }
+    }
+
+    fn visit(&mut self, step: &tracks::Step, weights: &[f32; 256]) -> bool {
+        let dx = step.point[0] - f64::from(self.x + 8);
+        let dz = step.point[2] - f64::from(self.z + 8);
+        if dx * dx + dz * dz - step.remaining_squared > step.reach_squared {
+            return false;
+        }
+        if dx.abs() > 16. + 2. * step.radius || dz.abs() > 16. + 2. * step.radius {
+            return true;
+        }
+        !(self.excavate(step.point, step.radius, step.height, weights) && step.chamber)
     }
     fn excavate(&mut self, [px, py, pz]: [f64; 3], r: f64, h: f64, weights: &[f32; 256]) -> bool {
         let bounds = |p: f64, origin: i32| {

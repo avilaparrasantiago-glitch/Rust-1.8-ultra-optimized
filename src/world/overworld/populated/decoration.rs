@@ -1,49 +1,5 @@
 use super::*;
 
-fn place_holds(
-    provider: &Overworld,
-    index: &StructureFile,
-    ring: [ColumnPos; 3],
-    (cx, cz): ColumnPos,
-    world: &mut impl DungeonWorld,
-    rng: &mut JavaRandom,
-) -> io::Result<Vec<Vec<u8>>> {
-    let mut changes = Vec::new();
-    for (sx, sz) in ring {
-        if (cx - sx).abs() > 8 || (cz - sz).abs() > 8 {
-            continue;
-        }
-        let loaded = index.get(sx, sz);
-        let temporary;
-        let start = if let Some(start) = loaded {
-            start
-        } else {
-            temporary = provider
-                .stronghold_start_nbt(sx, sz)
-                .ok_or_else(|| io::Error::other("missing stronghold"))?;
-            &temporary
-        };
-        if let Some(Value::IntArray(bb)) = start.get("BB")
-            && bb.len() == 6
-            && (bb[0] > cx * 16 + 23
-                || bb[3] < cx * 16 + 8
-                || bb[2] > cz * 16 + 23
-                || bb[5] < cz * 16 + 8)
-        {
-            if loaded.is_none() {
-                changes.push(fastnbt::to_bytes(start).map_err(io::Error::other)?);
-            }
-            continue;
-        }
-        let mut next = start.clone();
-        crate::world::overworld::stronghold::populate_start(&mut next, world, [cx, cz], rng)?;
-        if loaded.is_none() || next != *start {
-            changes.push(fastnbt::to_bytes(&next).map_err(io::Error::other)?);
-        }
-    }
-    Ok(changes)
-}
-
 impl Population {
     #[cfg(test)]
     pub(super) fn populate_owner(&mut self, pos: ColumnPos) -> io::Result<()> {
@@ -56,10 +12,25 @@ impl Population {
         self.prepare(&positions)?;
         self.decorate_owner(pos).map(|_| ())
     }
+    #[cfg(test)]
     pub(super) fn decorate_owner(&mut self, pos: ColumnPos) -> io::Result<bool> {
+        self.decorate_planned(pos, None)
+    }
+
+    fn decorate_planned(
+        &mut self,
+        pos: ColumnPos,
+        plan: Option<&ore_plan::OrePlan>,
+    ) -> io::Result<bool> {
         let discovered = self.discover(pos)?;
         let mut world = std::mem::take(&mut self.raw);
-        let result = self.build_record(pos, &mut world, &self.monuments, &self.temples, false);
+        let result = self.build_record(
+            pos,
+            Neighbors::window(&mut world, pos, false),
+            &self.monuments,
+            &self.temples,
+            plan,
+        );
         self.raw = world;
         if result.is_err() {
             self.raw.clear();
@@ -81,38 +52,31 @@ impl Population {
         Ok(monument || temple)
     }
 
-    fn build_record(
+    fn build_record<'a>(
         &self,
         pos: ColumnPos,
-        raw: &mut HashMap<ColumnPos, Raw>,
+        mut world: Neighbors<'a>,
         monuments: &StructureFile,
         temples: &StructureFile,
-        speculative: bool,
+        plan: Option<&'a ore_plan::OrePlan>,
     ) -> io::Result<Record> {
-        let mut monument = Ok(MonumentChanges::default());
-        let mut scattered = Ok(ScatteredChanges::default());
-        let mut pyramid_chests = Vec::new();
-        let mut world = Neighbors::window(raw, pos, speculative);
+        let mut pieces = Ok(pieces::Placed::default());
+        world.ore_plan = plan;
         let mut generators = self.generators.clone();
-        let mut mines = Ok(MineDelta::default());
-        let mut village = Ok(PopulationDelta::default());
-        let mut holds = Ok(Vec::new());
         let mut random =
             self.provider
                 .populate(&mut world, [pos.0, pos.1], &mut generators, |world, rng| {
-                    if self.provider.structures {
-                        mines = mines::place(&self.mine_index, self.provider.seed, pos, world, rng);
-                        village =
-                            populate_villages(&self.provider, &self.villages, pos, world, rng);
-                        holds =
-                            place_holds(&self.provider, &self.holds, self.ring, pos, world, rng);
-                        pyramid_chests = self.provider.pyramid_chests(temples, pos, world, rng);
-                        scattered = self.provider.scattered_pieces(temples, pos, world, rng);
-                        monument = self.provider.monument_pieces(monuments, pos, world, rng);
-                    }
-                    village.as_ref().is_ok_and(|v| v.generated)
+                    pieces = self.place_structures(pos, world, rng, monuments, temples);
+                    pieces.as_ref().is_ok_and(|p| p.village.generated)
                 });
-        let mut village = village?;
+        let pieces::Placed {
+            mut village,
+            holds,
+            scattered,
+            pyramid_chests,
+            monument,
+            mines,
+        } = pieces?;
         village.spawn_animals(&world, self.provider.seed, pos, &mut random)?;
         world.surface_weather(pos);
         if world.outside.get() {
@@ -150,11 +114,11 @@ impl Population {
         let rec = Record {
             village,
             features_enabled: self.provider.structures,
-            scattered: scattered?,
-            monument: monument?,
+            scattered,
+            monument,
             pyramid_chests,
-            holds: holds?,
-            mines: mines?,
+            holds,
+            mines,
             owner: pos,
             generators,
             columns,
@@ -175,6 +139,27 @@ impl Population {
     }
 
     pub(super) fn decorate_batch(&mut self, owners: &[ColumnPos]) -> io::Result<()> {
+        // Bound speculative memory independently of the size of the request.
+        for group in owners.chunks(32) {
+            let plans: Vec<_> = if group.len() > 1 && rayon::current_num_threads() > 1 {
+                group
+                    .par_iter()
+                    .map(|&pos| ore_plan::OrePlan::prepare(self, pos))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.decorate_group(group, &plans)?;
+        }
+        Ok(())
+    }
+
+    fn decorate_group(
+        &mut self,
+        owners: &[ColumnPos],
+        plans: &[Option<ore_plan::OrePlan>],
+    ) -> io::Result<()> {
+        let plan = |i: usize| plans.get(i).and_then(Option::as_ref);
         fn halo((x, z): ColumnPos) -> impl Iterator<Item = ColumnPos> {
             (x - 1..=x + 2).flat_map(move |cx| (z - 1..=z + 2).map(move |cz| (cx, cz)))
         }
@@ -231,7 +216,13 @@ impl Population {
                                     owner,
                                     &mut temples,
                                 )?;
-                                self.build_record(owner, &mut local, &monuments, &temples, j != i)
+                                self.build_record(
+                                    owner,
+                                    Neighbors::window(&mut local, owner, j != i),
+                                    &monuments,
+                                    &temples,
+                                    plan(j),
+                                )
                             })();
                             (j, local, rec)
                         })
@@ -258,7 +249,7 @@ impl Population {
                     self.commit_record(rec)?;
                     changed
                 }
-                Some(_) | None => self.decorate_owner(pos)?,
+                Some(_) | None => self.decorate_planned(pos, plan(i))?,
             };
             revision += usize::from(changed);
         }

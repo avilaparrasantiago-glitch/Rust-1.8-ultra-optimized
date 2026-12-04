@@ -15,7 +15,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 > **T4.1 — Anvil and Enchantment Table Windows and Transaction Validation**
 > Implement Anvil and Enchantment Table windows and transaction validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
 >
-> *Phase 2 Technical Debt Note:* Cold generation in `T2.4b-1b` remains above 1.2 ms/column. The 64-chunk horizon passed the eight-client dense arena test.
+> *Phase 2 Technical Debt Note:* T2.4b-1b passed the 1.2 ms/column cold gate in ten isolated release processes. T2.4f passed the eight-client dense arena test.
 
 ---
 
@@ -25,7 +25,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 | :--- | :---: | :--- |
 | **1. Runtime & Transport** | Partial | `io_uring`, 50 ms batching, compression, per-CPU dispatch (`T3.1–T3.2`), and the 4-stage `Ingress -> Core -> Game -> Egress` 7-tier elastic room pipeline (`T3.3`) complete. Residual tick allocations must be eliminated. |
 | **2. Protocol 47** | Partial | Inbound/outbound packets and sanitization covered. Full Vanilla parity validation in advanced gameplay remains. |
-| **3. World & Generation** | Partial | Overworld, Nether, End, and structures (`T2.4a–e`) integrated. The radius-64 horizon passed dense TCP and room allocation tests. Cold latency in `T2.4b-1b` must drop below `1.2 ms/col`. |
+| **3. World & Generation** | Partial | Overworld, Nether, End, and structures (`T2.4a–e`) integrated. The radius-64 horizon passed dense TCP and room allocation tests. T2.4b-1b cold generation passed at a median of `0.996 ms/col` on the reference i3. |
 | **4. Gameplay** | Partial | Core combat, partial inventory, basic redstone, and item drops ready. Mobs (`T4.3`), full redstone (`T4.2`), exact physics (`T4.7`), and weather (`T4.8`) remain. |
 | **5. Scripting** | Partial | Luau sandbox and 500 ms hot-reload complete. World R/W Host API (`T5.4`) and AOT plugin loader (`T5.5`) remain. |
 | **6. Distributed & Edge** | Partial | Persistence, SQLx, NATS/Redis, and HMAC forwarding ready. BVH Edge Proxy (`T6.4`), gRPC orchestration (`T6.1`), and eBPF/XDP tooling (`T6.3`) remain. |
@@ -50,7 +50,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 - [x] **T2.3** Entity culling (frustum + voxel ray-marching) and distance-adaptive throttling.
 - [x] **T2.4a** Overworld DEFAULT biomes (`GenLayer`) and terrain relief with 1.8.9 parity.
 - [x] **T2.4b** Overworld carving (caves/ravines), population, and structures (strongholds, mineshafts, temples, monuments, villages).
-  - [ ] **T2.4b-1b (Pending Optimization):** Parallel primers, cached height/light and ordered decoration pass the parity tests. The five-run cold median was `1.799 ms/col` in default release and `2.058 ms/col` without LTO. The gate remains `< 1.2 ms/col`. The four-color order changes a reference block at `(-24, 1, -5)`.
+  - [x] **T2.4b-1b** Regional parallel primers and ordered population passed the original 144-column SHA-256 and the strict `< 1.2 ms/col` gate in 10/10 isolated release processes (median `0.996`, maximum `1.129 ms/col`). Overlapping writes retain reference order. The four-color regression witnesses a block difference at `(-24, 1, -5)`.
 - [x] **T2.4c** Asynchronous delivery, seed/algorithm persistence, and dynamic terrain cache.
 - [x] **T2.4d** Nether dimension (`ChunkProviderHell`, fortresses, caves, and population).
 - [x] **T2.4e** End dimension (`ChunkProviderEnd`, central island, obsidian spikes, crystals, and arrival platform).

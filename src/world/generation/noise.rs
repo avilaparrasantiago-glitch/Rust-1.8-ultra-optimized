@@ -60,49 +60,84 @@ impl Improved {
         size: [usize; 3],
         step: [f64; 3],
         weight: f64,
+        first_y: Option<usize>,
     ) {
         let p = |i: usize| self.perm[i & 255] as usize;
         // Every horizontal sample of this octave uses the same Y lattice.
         // DEFAULT terrain has 33 samples; keep this common case on the stack.
         let sample_y = |iy: usize| {
-            if size[1] == 1 {
+            if first_y.is_none() {
                 (0, 0., 0.)
             } else {
                 lattice(origin[1] + iy as f64 * step[1] + self.offset[1])
             }
         };
-        let mut ys = [(0, 0., 0.); 33];
-        for (iy, slot) in ys.iter_mut().take(size[1]).enumerate() {
-            *slot = sample_y(iy);
+        // A complete vertical line has identical lattice boundaries at every
+        // horizontal position. Reuse its runs and let the interpolation over
+        // a single lattice cell proceed without hash lookups or branches.
+        if size[1] == 0 || out.is_empty() {
+            return;
         }
-        let mut index = 0;
-        for ix in 0..size[0] {
-            let (x, dx, fx) = lattice(origin[0] + ix as f64 * step[0] + self.offset[0]);
-            for iz in 0..size[2] {
-                let (z, dz, fz) = lattice(origin[2] + iz as f64 * step[2] + self.offset[2]);
-                let mut previous = None;
-                let mut edge = [[0.0; 2]; 2];
-                for iy in 0..size[1] {
-                    let (y, dy, fy) = ys.get(iy).copied().unwrap_or_else(|| sample_y(iy));
-                    // Vanilla retains its four X interpolants until the Y lattice changes.
-                    if previous != Some(y) {
-                        for (k, row) in edge.iter_mut().enumerate() {
-                            for (j, value) in row.iter_mut().enumerate() {
-                                let gradient = |i: usize| {
-                                    let hash = p(p(p(x + i) + y + j) + z + k) as u8;
-                                    grad(hash, dx - i as f64, dy - j as f64, dz - k as f64)
-                                };
-                                *value = lerp(fx, gradient(0), gradient(1));
-                            }
-                        }
-                        previous = Some(y);
+        let mut inline = [0.; 33];
+        let mut extra;
+        let fades = if size[1] <= inline.len() {
+            &mut inline[..size[1]]
+        } else {
+            extra = vec![0.; size[1]];
+            &mut extra
+        };
+        let mut runs = [(0, 0., 0); 33];
+        let mut extended;
+        let groups = if fades.len() <= runs.len() {
+            &mut runs[..fades.len()]
+        } else {
+            extended = vec![(0, 0., 0); fades.len()];
+            &mut extended
+        };
+        let mut count = 0;
+        for (iy, fade) in fades.iter_mut().enumerate() {
+            let absolute = first_y.unwrap_or(0) + iy;
+            let (y, mut dy, fy) = sample_y(absolute);
+            if iy == 0 {
+                // Vanilla retains the first gradient in a Y lattice cell.
+                // Clipping the output must not move that first sample.
+                let mut prev = absolute;
+                while prev > 0 {
+                    let prior = sample_y(prev - 1);
+                    if prior.0 != y {
+                        break;
                     }
-                    out[index] += lerp(
-                        fz,
-                        lerp(fy, edge[0][0], edge[0][1]),
-                        lerp(fy, edge[1][0], edge[1][1]),
-                    ) * weight;
-                    index += 1;
+                    dy = prior.1;
+                    prev -= 1;
+                }
+            }
+            *fade = fy;
+            if count == 0 || groups[count - 1].0 != y {
+                groups[count] = (y, dy, iy + 1);
+                count += 1;
+            } else {
+                groups[count - 1].2 = iy + 1;
+            }
+        }
+        for (ix, plane) in out.chunks_exact_mut(size[1] * size[2]).enumerate() {
+            let (x, dx, fx) = lattice(origin[0] + ix as f64 * step[0] + self.offset[0]);
+            let (left, right) = (p(x), p(x + 1));
+            for (iz, line) in plane.chunks_exact_mut(size[1]).enumerate() {
+                let (z, dz, fz) = lattice(origin[2] + iz as f64 * step[2] + self.offset[2]);
+                let mut start = 0;
+                for &(y, dy, end) in &groups[..count] {
+                    let edge = |j: usize, k: usize| {
+                        let lhs = p(p(left + y + j) + z + k) as u8;
+                        let rhs = p(p(right + y + j) + z + k) as u8;
+                        let py = dy - j as f64;
+                        let pz = dz - k as f64;
+                        lerp(fx, grad(lhs, dx, py, pz), grad(rhs, dx - 1., py, pz))
+                    };
+                    let (a, b, c, d) = (edge(0, 0), edge(1, 0), edge(0, 1), edge(1, 1));
+                    for (value, &fy) in line[start..end].iter_mut().zip(&fades[start..end]) {
+                        *value += lerp(fz, lerp(fy, a, b), lerp(fy, c, d)) * weight;
+                    }
+                    start = end;
                 }
             }
         }
@@ -122,13 +157,36 @@ impl Octaves {
 
     /// Fill Java's X, Z, Y order. The caller can reuse the same buffer across chunks.
     pub fn fill(&self, out: &mut [f64], origin: [i32; 3], size: [usize; 3], scale: [f64; 3]) {
+        self.fill_tail(out, origin, size, scale, (size[1] != 1).then_some(0), 0);
+    }
+
+    pub(crate) fn fill_from_y(
+        &self,
+        out: &mut [f64],
+        origin: [i32; 3],
+        size: [usize; 3],
+        scale: [f64; 3],
+        first_y: usize,
+    ) {
+        self.fill_tail(out, origin, size, scale, Some(first_y), 0)
+    }
+
+    pub(crate) fn fill_tail(
+        &self,
+        out: &mut [f64],
+        origin: [i32; 3],
+        size: [usize; 3],
+        scale: [f64; 3],
+        first_y: Option<usize>,
+        first_octave: usize,
+    ) {
         assert_eq!(
             Some(out.len()),
             size.into_iter().try_fold(1usize, usize::checked_mul)
         );
         out.fill(0.0);
-        let mut frequency = 1.0;
-        for layer in &self.0 {
+        let mut frequency = 1.0 / (1u64 << first_octave) as f64;
+        for layer in &self.0[first_octave..] {
             let mut start = std::array::from_fn(|i| (f64::from(origin[i]) * frequency) * scale[i]);
             for i in [0, 2] {
                 let whole = start[i].floor();
@@ -140,6 +198,7 @@ impl Octaves {
                 size,
                 scale.map(|s| s * frequency),
                 1.0 / frequency,
+                first_y,
             );
             frequency *= 0.5;
         }

@@ -1,3 +1,4 @@
+mod density;
 use super::{Biomes, JavaRandom, Octaves, simplex::Simplex};
 
 pub struct Overworld {
@@ -104,94 +105,34 @@ impl Overworld {
     }
     fn density(&self, cx: i32, cz: i32) -> [f64; 825] {
         let biomes = self.biomes.quarter(cx * 4 - 2, cz * 4 - 2, 10, 10);
-        self.density_with_biomes(cx, cz, &biomes)
-    }
-    fn density_with_biomes(&self, cx: i32, cz: i32, biomes: &[i32]) -> [f64; 825] {
-        let origin = [cx * 4, 0, cz * 4];
-        let mut depth = [0.; 25];
-        self.depth
-            .fill(&mut depth, origin, [5, 1, 5], [200., 1., 200.]);
-        let mut low = [0.; 825];
-        let mut high = low;
-        let mut mix = low;
-        let scale = 684.412_f32;
-        self.lower
-            .fill(&mut low, origin, [5, 33, 5], [f64::from(scale); 3]);
-        self.upper
-            .fill(&mut high, origin, [5, 33, 5], [f64::from(scale); 3]);
-        self.selector.fill(
-            &mut mix,
-            origin,
-            [5, 33, 5],
-            [scale / 80., scale / 160., scale / 80.].map(f64::from),
-        );
-        for x in 0..5 {
-            for z in 0..5 {
-                let center = shape(biomes[x + 2 + (z + 2) * 10]).0;
-                let (mut base, mut variation, mut weights) = (0f32, 0f32, 0f32);
-                for dx in 0..5 {
-                    for dz in 0..5 {
-                        let (b, v) = shape(biomes[x + dx + (z + dz) * 10]);
-                        let r = (dx as i32 - 2).pow(2) + (dz as i32 - 2).pow(2);
-                        let mut w = 10.0 / (r as f32 + 0.2).sqrt() / (b + 2.0);
-                        if b > center {
-                            w /= 2.0;
-                        }
-                        base += b * w;
-                        variation += v * w;
-                        weights += w;
-                    }
-                }
-                let mut d = depth[x * 5 + z] / 8000.;
-                if d < 0. {
-                    d = -d * 0.3;
-                }
-                d = d * 3. - 2.;
-                d = if d < 0. {
-                    (d / 2.).max(-1.) / 1.4 / 2.
-                } else {
-                    d.min(1.) / 8.
-                };
-                let v = f64::from(variation / weights * 0.9 + 0.1);
-                let b = f64::from((base / weights * 4. - 1.) / 8.);
-                let level = 8.5 + (b + d * 0.2) * 8.5 / 8. * 4.;
-                for y in 0..33 {
-                    let i = (x * 5 + z) * 33 + y;
-                    let mut dy = (y as f64 - level) * 12. * 128. / 256. / v;
-                    if dy < 0. {
-                        dy *= 4.;
-                    }
-                    let a = low[i] / 512.;
-                    let b = high[i] / 512.;
-                    let t = (mix[i] / 10. + 1.) / 2.;
-                    let mut n = if t < 0. {
-                        a
-                    } else if t > 1. {
-                        b
-                    } else {
-                        a + (b - a) * t
-                    } - dy;
-                    if y > 29 {
-                        let t = f64::from((y - 29) as f32 / 3.);
-                        n = n * (1. - t) - 10. * t;
-                    }
-                    low[i] = n;
-                }
-            }
-        }
-        low
+        self.density_field(cx, cz, &biomes, false)
     }
     pub fn set_blocks_in_chunk(&self, cx: i32, cz: i32) -> Vec<u16> {
         Self::interpolate_density(self.density(cx, cz))
     }
     pub(super) fn terrain_with_biomes(&self, cx: i32, cz: i32, biomes: &[i32]) -> Vec<u16> {
-        Self::interpolate_density(self.density_with_biomes(cx, cz, biomes))
+        Self::interpolate_density(self.density_field(cx, cz, biomes, true))
     }
-    fn interpolate_density(field: [f64; 825]) -> Vec<u16> {
+    pub(super) fn interpolate_density(field: [f64; 825]) -> Vec<u16> {
         let mut states = vec![0; 65536];
+        // Whole horizontal slabs of stone or air need no cell interpolation.
+        // Leave the bordering sample in the exact path on either side.
+        let solid = (0..33)
+            .take_while(|&y| field.as_chunks::<33>().0.iter().all(|c| c[y] > 1e-6))
+            .count();
+        let air = (0..33)
+            .rev()
+            .take_while(|&y| field.as_chunks::<33>().0.iter().all(|c| c[y] < -1e-6))
+            .count();
+        let first = solid.saturating_sub(1);
+        let end = (33 - air).min(32);
+        states[..first * 8 * 256].fill(16);
+        if end * 8 < 63 {
+            states[end * 8 * 256..63 * 256].fill(9 << 4);
+        }
         for gx in 0..4 {
             for gz in 0..4 {
-                for gy in 0..32 {
+                for gy in first..end {
                     let indices = [
                         (gx * 5 + gz) * 33 + gy,
                         (gx * 5 + gz + 1) * 33 + gy,
@@ -212,7 +153,11 @@ impl Overworld {
                     let margin = 512. * f64::EPSILON * lo.abs().max(hi.abs());
                     if lo > margin || hi < -margin {
                         let y0 = gy * 8;
-                        let end = if lo > margin { y0 + 8 } else { (y0 + 8).min(63) };
+                        let end = if lo > margin {
+                            y0 + 8
+                        } else {
+                            (y0 + 8).min(63)
+                        };
                         let state = if lo > margin { 16 } else { 9 << 4 };
                         for y in y0..end {
                             for z in gz * 4..gz * 4 + 4 {
@@ -258,6 +203,11 @@ impl Overworld {
                 .wrapping_mul(341873128712)
                 .wrapping_add(i64::from(cz).wrapping_mul(132897987541)),
         );
+        let layers: [Option<u16>; 16] = std::array::from_fn(|section| {
+            let cells = &states[section * 4096..(section + 1) * 4096];
+            let first = cells[0];
+            cells.iter().all(|&s| s == first).then_some(first)
+        });
         for z in 0..16 {
             for x in 0..16 {
                 let id = biomes[z * 16 + x];
@@ -308,10 +258,32 @@ impl Overworld {
                 let (mut top, mut filler) = (grass, dirt);
                 let thickness = (noise / 3. + 3. + rng.double() * 0.25) as i32;
                 let mut remain = -1;
-                for y in (0..256).rev() {
+                // Sandstone consumes additional RNG draws during descent.
+                // All other rays can consume their bedrock stream together.
+                let mask = (dirt != 12 << 4).then(|| rng.bedrock_mask());
+                let mut next = 256usize;
+                while next > 0 {
+                    let y = next - 1;
+                    if mask.is_some() && next.is_multiple_of(16) {
+                        match layers[y >> 4] {
+                            Some(0) if y >= 16 => {
+                                remain = -1;
+                                next -= 16;
+                                continue;
+                            }
+                            Some(16) if remain == 0 && y >= 16 => {
+                                next -= 16;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    next -= 1;
                     let value = &mut states[y * 256 + z * 16 + x];
                     let y = y as i32;
-                    if y <= rng.bounded(5) {
+                    if mask
+                        .map_or_else(|| y <= rng.bounded(5), |bits| y < 5 && bits & (1 << y) != 0)
+                    {
                         *value = 7 << 4;
                         continue;
                     }

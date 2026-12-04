@@ -27,13 +27,14 @@ impl<'a> Neighbors<'a> {
             })
         });
         Self {
+            ore_plan: None,
             origin,
             columns,
             dirty: Default::default(),
             outside: Cell::new(false),
         }
     }
-    fn slot(&self, (x, z): ColumnPos) -> Option<usize> {
+    pub(super) fn slot(&self, (x, z): ColumnPos) -> Option<usize> {
         let (dx, dz) = (
             x.wrapping_sub(self.origin.0) as usize,
             z.wrapping_sub(self.origin.1) as usize,
@@ -234,9 +235,25 @@ impl PlantWorld for Neighbors<'_> {
 }
 impl DecorationWorld for Neighbors<'_> {
     fn place_ores(&mut self, random: &mut JavaRandom, chunk: [i32; 2]) {
-        crate::world::overworld::ores::populate_ores(random, chunk, |pos, ore| {
-            self.replace_stone(pos, ore)
-        });
+        if let Some(plan) = self.ore_plan
+            && plan.apply(self, random)
+        {
+            return;
+        }
+        let highest = self
+            .columns
+            .iter()
+            .flatten()
+            .flat_map(|col| col.solid_top.iter())
+            .copied()
+            .max()
+            .unwrap_or(0);
+        crate::world::overworld::ores::populate_ores(
+            random,
+            chunk,
+            i32::from(highest),
+            |pos, ore| self.replace_stone(pos, ore),
+        );
     }
 
     fn replace_stone(&mut self, p: Pos, ore: u16) {

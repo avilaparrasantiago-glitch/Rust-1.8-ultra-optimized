@@ -129,47 +129,29 @@ impl Population {
         provider: Arc<Overworld>,
         missing: &[ColumnPos],
     ) -> impl Fn(ColumnPos) -> Raw + Send + Sync + 'static {
-        // GenLayer produces identical overlapping samples. Amortize its
-        // recursive parent layers when a batch covers a compact rectangle.
-        let region = missing.first().and_then(|&(x, z)| {
-            let (x0, z0, x1, z1) = missing.iter().fold((x, z, x, z), |(a, b, c, d), &(x, z)| {
-                (a.min(x), b.min(z), c.max(x), d.max(z))
-            });
-            let w = (i64::from(x1) - i64::from(x0) + 1) as usize;
-            let h = (i64::from(z1) - i64::from(z0) + 1) as usize;
-            (missing.len() > 1 && w.saturating_mul(h) <= missing.len() * 3).then(|| {
-                let surface = provider.biomes.blocks(x0 * 16, z0 * 16, w * 16, h * 16);
-                let quarter = provider
-                    .biomes
-                    .quarter(x0 * 4 - 2, z0 * 4 - 2, w * 4 + 6, h * 4 + 6);
-                (x0, z0, w, surface, quarter)
-            })
-        });
+        let region = super::primer_region::PrimerRegion::new(&provider, missing);
         move |pos: ColumnPos| {
-            let (states, biomes) = if let Some((x0, z0, w, surface, quarter)) = &region {
-                let dx = (pos.0 - x0) as usize;
-                let dz = (pos.1 - z0) as usize;
-                let ids: [i32; 256] = std::array::from_fn(|i| {
-                    surface[(dz * 16 + i / 16) * w * 16 + dx * 16 + i % 16]
-                });
-                let density: [i32; 100] = std::array::from_fn(|i| {
-                    quarter[(dz * 4 + i / 10) * (w * 4 + 6) + dx * 4 + i % 10]
-                });
-                provider.primer_with_biomes(pos.0, pos.1, &ids, &density)
-            } else {
-                provider.primer(pos.0, pos.1)
+            let (states, biomes) = match &region {
+                Some(region) => region.primer(&provider, pos),
+                None => provider.primer(pos.0, pos.1),
             };
+            let highest = states
+                .as_chunks::<256>()
+                .0
+                .iter()
+                .rposition(|layer| layer.iter().any(|&s| s != 0))
+                .unwrap_or(0);
             let mut col = Raw {
-                bright_sections: states.as_chunks::<4096>().0.iter().enumerate().fold(
-                    0,
-                    |mask, (i, section)| {
+                bright_sections: states.as_chunks::<4096>().0[..=(highest / 16)]
+                    .iter()
+                    .enumerate()
+                    .fold(0, |mask, (i, section)| {
                         if section.iter().any(|s| emission(s >> 4) >= 10) {
                             mask | (1 << i)
                         } else {
                             mask
                         }
-                    },
-                ),
+                    }),
                 states,
                 biomes,
                 tiles: Default::default(),
@@ -179,13 +161,6 @@ impl Population {
                 solid_top: [0; 256],
                 sky: Box::new([[0; 15]; 256]),
             };
-            let highest = col
-                .states
-                .as_chunks::<256>()
-                .0
-                .iter()
-                .rposition(|layer| layer.iter().any(|&s| s != 0))
-                .unwrap_or(0);
             for ray in 0..256 {
                 col.refresh(ray, highest);
             }

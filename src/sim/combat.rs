@@ -47,7 +47,7 @@ impl Room {
         let d = dx.hypot(dz).max(0.001);
         let k = if a.sprint { 0.8 } else { 0.4 };
         let crit = a.fall > 0. && !a.ground && !a.flying;
-        let dmg = match a.inv.slots[36 + usize::from(a.inv.held)].map(|s| s.id) {
+        let dmg = match a.inv.slots[36 + usize::from(a.inv.held)].as_ref().map(|s| s.id) {
             Some(276) => 8.,
             Some(267) => 7.,
             Some(272) => 6.,

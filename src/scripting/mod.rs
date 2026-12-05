@@ -109,6 +109,7 @@ impl Game {
                 id: item,
                 count,
                 damage: 0,
+                tag: Default::default(),
             })
         } else {
             None

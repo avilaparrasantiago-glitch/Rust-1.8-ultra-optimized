@@ -1,4 +1,7 @@
-use crate::{ BlockPos, net::wire::{Packet, WriteWire, invalid} };
+use crate::{
+    BlockPos,
+    net::wire::{Packet, WriteWire, invalid},
+};
 use bytes::BufMut;
 use serde_json::{Value, json};
 use std::io;
@@ -170,21 +173,44 @@ pub fn completions(matches: &[String]) -> Packet {
         }
     })
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stack {
     pub id: i16,
     pub count: u8,
     pub damage: i16,
+    #[serde(default, skip_serializing_if = "bytes::Bytes::is_empty")]
+    pub tag: bytes::Bytes,
+}
+impl Stack {
+    pub fn write(&self, w: &mut bytes::BytesMut) {
+        w.put_i16(self.id);
+        w.put_u8(self.count);
+        w.put_i16(self.damage);
+        if self.tag.is_empty() {
+            w.put_u8(0);
+        } else {
+            w.extend_from_slice(&self.tag);
+        }
+    }
+
+    pub(crate) fn same_item(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.damage == other.damage
+            && (self.tag == other.tag
+                || !self.tag.is_empty()
+                    && !other.tag.is_empty()
+                    && fastnbt::from_bytes::<fastnbt::Value>(&self.tag).is_ok_and(|tag| {
+                        fastnbt::from_bytes::<fastnbt::Value>(&other.tag)
+                            .is_ok_and(|other| other == tag)
+                    }))
+    }
 }
 pub fn slot(window: i8, index: i16, item: Option<Stack>) -> Packet {
     Packet::new(0x2f, |w| {
         w.put_i8(window);
         w.put_i16(index);
         if let Some(i) = item {
-            w.put_i16(i.id);
-            w.put_u8(i.count);
-            w.put_i16(i.damage);
-            w.put_u8(0);
+            i.write(w);
         } else {
             w.put_i16(-1);
         }

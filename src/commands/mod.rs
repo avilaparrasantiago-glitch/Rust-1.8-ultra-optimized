@@ -290,18 +290,19 @@ fn run(room: &mut Room, i: usize, line: &str) -> io::Result<Option<String>> {
             }
             for j in t {
                 let p = &mut room.players[j];
-                let before = p.inv.slots;
+                let before = p.inv.slots.clone();
                 if !p.inv.add(Stack {
                     id: id as i16,
                     count: n as u8,
                     damage: damage as i16,
+                    tag: Default::default(),
                 }) {
                     p.tell("Inventory full");
                     continue;
                 }
                 for (n, item) in p.inv.slots.iter().enumerate() {
                     if before[n] != *item {
-                        p.send(p::slot(0, n as i16, *item));
+                        p.send(p::slot(0, n as i16, item.clone()));
                     }
                 }
             }

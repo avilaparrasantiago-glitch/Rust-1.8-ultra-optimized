@@ -22,16 +22,17 @@ fn reuses_slots_without_reusing_handles_or_invalidating_the_moved_entity() {
         id: 1,
         count: 2,
         damage: 0,
+        tag: Default::default(),
     }));
     let arrow = entity(EntityKind::Arrow);
     let orb = entity(EntityKind::Orb { value: 3 });
-    let removed = arena.insert(item).unwrap();
-    let moved = arena.insert(arrow).unwrap();
-    assert_eq!(arena.insert(orb), Err(orb));
+    let removed = arena.insert(item.clone()).unwrap();
+    let moved = arena.insert(arrow.clone()).unwrap();
+    assert_eq!(arena.insert(orb.clone()), Err(orb.clone()));
 
     assert_eq!(arena.remove(removed), Some(item));
     assert_eq!(arena.get(moved), Some(&arrow));
-    let replacement = arena.insert(orb).unwrap();
+    let replacement = arena.insert(orb.clone()).unwrap();
     assert_ne!(replacement, removed);
     assert_eq!(arena.get(removed), None);
     assert_eq!(arena.remove(removed), None);

@@ -115,6 +115,7 @@ impl Room {
                 quit = self.players[i].disconnected && self.players[i].actions.is_empty();
             }
             if let Some(target) = transfer {
+                self.close_window(i);
                 let mut player = Box::new(self.players.swap_remove(i));
                 let (uuid, id) = (player.identity.uuid, player.id);
                 if target != self.world.name {
@@ -132,10 +133,12 @@ impl Room {
                 continue;
             }
             if quit {
+                self.close_window(i);
                 let p = self.players.swap_remove(i);
                 self.depart(p.identity.uuid, p.id);
                 continue;
             }
+            self.check_station(i);
             self.advance(i);
             self.advance_horizon(i);
             i += 1;
@@ -213,13 +216,13 @@ impl Room {
                 if p.window == Some(Window::Furnace(pos)) {
                     if changed {
                         for (i, s) in f.slots.iter().enumerate() {
-                            p.send(p::slot(1, i as i16, *s));
+                            p.send(p::slot(p.window_id as i8, i as i16, s.clone()));
                         }
                     }
                     if self.tick.is_multiple_of(4) {
                         for (id, value) in [(0, f.burn), (1, f.fuel_time), (2, f.cook), (3, 200)] {
                             p.send(Packet::new(0x31, |w| {
-                                w.put_u8(1);
+                                w.put_u8(p.window_id);
                                 w.put_i16(id);
                                 w.put_u16(value);
                             }));

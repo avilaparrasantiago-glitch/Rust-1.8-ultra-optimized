@@ -1,4 +1,8 @@
-use crate::{ BlockPos, net::packets::{Stack, unpacked}, net::wire::{Cursor, invalid} };
+use crate::{
+    BlockPos,
+    net::packets::{Stack, unpacked},
+    net::wire::{Cursor, invalid},
+};
 use std::io;
 
 #[derive(Debug)]
@@ -29,7 +33,11 @@ pub enum Action {
         button: u8,
         sequence: i16,
         mode: u8,
+        claimed: Option<Stack>,
     },
+    Confirm(u8, i16, bool),
+    Enchant(u8, u8),
+    Rename(String),
     Sign(BlockPos, [String; 4]),
     Ignore,
 }
@@ -89,16 +97,23 @@ fn stack(r: &mut Cursor<'_>) -> io::Result<Option<Stack>> {
     if id <= 0 || !(1..=64).contains(&count) {
         return Err(invalid("invalid item stack"));
     }
-    match r.byte()? {
-        0 => {}
+    let start = r.0;
+    let tag = match r.byte()? {
+        0 => bytes::Bytes::new(),
         10 => {
             nbt_string(r)?;
             let mut budget = 32768;
             nbt(r, 10, 0, &mut budget)?;
+            bytes::Bytes::copy_from_slice(&start[..start.len() - r.0.len()])
         }
         _ => return Err(invalid("invalid slot NBT")),
-    }
-    Ok(Some(Stack { id, count, damage }))
+    };
+    Ok(Some(Stack {
+        id,
+        count,
+        damage,
+        tag,
+    }))
 }
 
 pub fn decode(data: &[u8]) -> io::Result<Action> {
@@ -191,7 +206,7 @@ pub fn decode(data: &[u8]) -> io::Result<Action> {
             let button = r.byte()?;
             let sequence = r.short()?;
             let mode = r.byte()?;
-            stack(&mut r)?;
+            let claimed = stack(&mut r)?;
             if !(slot == -999 || (0..=89).contains(&slot)) || mode > 6 {
                 return Err(invalid("invalid inventory click"));
             }
@@ -201,14 +216,10 @@ pub fn decode(data: &[u8]) -> io::Result<Action> {
                 button,
                 sequence,
                 mode,
+                claimed,
             }
         }
-        0x0f => {
-            r.byte()?;
-            r.short()?;
-            r.bool()?;
-            Action::Ignore
-        }
+        0x0f => Action::Confirm(r.byte()?, r.short()?, r.bool()?),
         0x10 => {
             let slot = r.short()?;
             if !(-1..=44).contains(&slot) {
@@ -216,11 +227,7 @@ pub fn decode(data: &[u8]) -> io::Result<Action> {
             }
             Action::Creative(slot, stack(&mut r)?)
         }
-        0x11 => {
-            r.byte()?;
-            r.byte()?;
-            Action::Ignore
-        }
+        0x11 => Action::Enchant(r.byte()?, r.byte()?),
         0x12 => {
             let pos = unpacked(r.long()?)?;
             let mut lines = std::array::from_fn(|_| String::new());
@@ -261,12 +268,25 @@ pub fn decode(data: &[u8]) -> io::Result<Action> {
             if r.0.len() > 32767 {
                 return Err(invalid("plugin payload too large"));
             }
-            if matches!(channel, "MC|BEdit" | "MC|BSign") {
-                stack(&mut r)?;
+            if channel == "MC|ItemName" {
+                let name = if r.0.is_empty() { "" } else { r.text(32767)? };
+                let filtered: String = name
+                    .chars()
+                    .filter(|&ch| ch >= ' ' && ch != '\u{7f}' && ch != '§')
+                    .collect();
+                if filtered.encode_utf16().count() <= 30 {
+                    Action::Rename(filtered)
+                } else {
+                    Action::Ignore
+                }
             } else {
-                r.take(r.0.len())?;
+                if matches!(channel, "MC|BEdit" | "MC|BSign") {
+                    stack(&mut r)?;
+                } else {
+                    r.take(r.0.len())?;
+                }
+                Action::Ignore
             }
-            Action::Ignore
         }
         0x18 => {
             r.take(16)?;

@@ -61,7 +61,7 @@ impl Room {
             Action::Creative(idx, item) => {
                 let a = &mut self.players[i];
                 if a.mode == 1 && (9..45).contains(&idx) {
-                    a.inv.slots[idx as usize] = item;
+                    a.inv.slots[idx as usize] = item.clone();
                     a.send(p::slot(0, idx, item));
                 }
             }
@@ -71,14 +71,18 @@ impl Room {
                 button,
                 sequence,
                 mode,
+                claimed,
             } => {
-                self.window_click(i, window, slot, button, sequence, mode);
+                self.handle_click(i, super::super::windows::Click {window, slot, button, sequence, mode, claimed});
             }
             Action::Close(window) => {
-                if window == 1 {
-                    self.players[i].window = None;
+                if window == self.players[i].window_id {
+                    self.close_window(i);
                 }
             }
+            Action::Confirm(window, seq, accepted) => self.players[i].confirm_window(window,seq,accepted),
+            Action::Enchant(window, option) => self.enchant_item(i,window,option),
+            Action::Rename(name) => self.rename_item(i,name),
             Action::Dig(status, pos) => {
                 let a = &mut self.players[i];
                 if a.hp <= 0. || !matches!(a.mode, 0 | 1) || !reachable(a, pos) {
@@ -139,11 +143,11 @@ impl Room {
                         a.send(p::block(at, self.world.block(at)));
                     }
                     let slot = 36 + usize::from(a.inv.held);
-                    a.send(p::slot(0, slot as i16, a.inv.slots[slot]));
+                    a.send(p::slot(0, slot as i16, a.inv.slots[slot].clone()));
                     return None;
                 }
                 let id = block >> 4;
-                if matches!(id, 58 | 61 | 62) {
+                if matches!(id, 58 | 61 | 62 | 116 | 145) {
                     self.open_window(i, pos, id);
                     return None;
                 }
@@ -172,7 +176,7 @@ impl Room {
                             let a = &mut self.players[i];
                             if a.mode == 0 {
                                 crate::sim::crafting::consume(&mut a.inv.slots[slot]);
-                                a.send(p::slot(0, slot as i16, a.inv.slots[slot]));
+                                a.send(p::slot(0, slot as i16, a.inv.slots[slot].clone()));
                             }
                             self.notify_script(i, "place", state);
                         }
@@ -184,7 +188,7 @@ impl Room {
                 let slot = 36 + usize::from(player.inv.held);
                 if player.hp > 0.
                     && matches!(player.mode, 0..=2)
-                    && player.inv.slots[slot].is_some_and(|s| s.id == 381)
+                    && player.inv.slots[slot].as_ref().is_some_and(|s| s.id == 381)
                     && let Some((starts, loaded)) = &self.strongholds
                 {
                     let pos = player.pos.map(f64::floor);
@@ -210,7 +214,7 @@ impl Room {
                         && player.mode != 1
                     {
                         crate::sim::crafting::consume(&mut player.inv.slots[slot]);
-                        player.send(p::slot(0, slot as i16, player.inv.slots[slot]));
+                        player.send(p::slot(0, slot as i16, player.inv.slots[slot].clone()));
                     }
                 }
             }

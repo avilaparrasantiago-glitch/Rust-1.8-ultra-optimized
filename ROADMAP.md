@@ -10,12 +10,10 @@
 
 ## Next Active Block
 
-The post-T3.3 structural follow-up defines the root Cargo workspace, isolates shared dimension generation and separates room input, streaming and population persistence. Verification evidence is recorded in [the changelog](CHANGELOG_AND_BENCHMARKS.md).
+T4.1 adds the Protocol 47 anvil and enchantment table, including item metadata, level costs and transaction validation. The verification vectors cover both official dedicated server versions.
 
-> **T4.1 — Anvil and Enchantment Table Windows and Transaction Validation**
-> Implement Anvil and Enchantment Table windows and transaction validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
->
-> *Phase 2 Technical Debt Note:* T2.4b-1b passed the 1.2 ms/column cold gate in ten isolated release processes. T2.4f passed the eight-client dense arena test.
+> **T4.2 — Component-driven Redstone**
+> Verify quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT and torch burnout against Vanilla circuit traces.
 
 ---
 
@@ -62,7 +60,7 @@ The post-T3.3 structural follow-up defines the root Cargo workspace, isolates sh
 - [x] **T3.3** Deterministic 4-stage pipeline (`Ingress -> Core -> Game -> Egress`) and Progressive 7-Tier Elastic Room execution (1 to 10,000+ players) with 10% hysteresis.
 
 ### Phase 4 — Gameplay & Vanilla 1.8.9 Simulation
-- [ ] **T4.1** Anvil and Enchantment Table windows and validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
+- [x] **T4.1** Anvil and Enchantment Table windows and validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
 - [ ] **T4.2** Component-driven Redstone (quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT, and torch burnout).
 - [ ] **T4.3** Mobs on `T1.1`: state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
 - [ ] **T4.4** Remaining inventory interactions (number-key hotbar swaps in containers and double-click stack collection).

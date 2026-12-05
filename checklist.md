@@ -33,7 +33,7 @@
 
 ## Phase 4 — Gameplay Mechanics
 
-- [ ] T4.1 · Implement Anvil and Enchantment Table windows and transaction validation.
+- [x] T4.1 · Implement Anvil and Enchantment Table windows and transaction validation.
 - [ ] T4.2 · Verify every Redstone component, signal strength, and update ordering in Vanilla circuits.
 - [ ] T4.3 · Implement mob AI state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
 - [ ] T4.4 · Complete hotbar number-key swaps in containers and double-click stack collection in inventories and containers.

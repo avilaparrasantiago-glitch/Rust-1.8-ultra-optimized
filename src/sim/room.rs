@@ -43,6 +43,8 @@ pub(crate) const ENTITIES_PER_ROOM: usize = 1024;
 pub(crate) enum Window {
     Table(BlockPos),
     Furnace(BlockPos),
+    Anvil(BlockPos),
+    Enchantment(BlockPos),
 }
 pub struct Player {
     pub lease: Option<crate::infra::profiles::Lease>,
@@ -54,6 +56,7 @@ pub struct Player {
     pub mode: u8,
     pub hp: f32,
     pub xp: i32,
+    pub(super) xp_bar_points: Option<f64>,
     pub scores: HashMap<String, i32>,
     pub team: String,
     pub inv: Inventory,
@@ -74,6 +77,8 @@ pub struct Player {
     pub(super) fall: f64,
     pub spawn: [f64; 3],
     pub(super) pending: Option<([f64; 3], u64)>,
+    pub(super) station: super::windows::Station,
+    pub(super) window_id: u8,
     pub(crate) window: Option<Window>,
     pub(super) table: [Option<Stack>; 9],
     pub(super) dig: Option<(BlockPos, u64, u16)>,
@@ -161,11 +166,14 @@ impl Player {
             mode: 0,
             hp: 20.,
             xp: 0,
+            xp_bar_points: None,
             scores: HashMap::new(),
             team: String::new(),
             inv: Inventory::default(),
+            station: Default::default(),
+            window_id: 0,
             window: None,
-            table: [None; 9],
+            table: [const { None }; 9],
             dig: None,
             ground: false,
             flying: false,
@@ -202,6 +210,9 @@ impl Player {
     ) {
         self.lease = Some(lease);
         self.xp = profile.xp;
+        self.xp_bar_points = profile.xp_bar_points;
+        self.station.inputs = profile.station_inputs;
+        if let Some(seed) = profile.enchantment_seed { self.station.seed = seed; }
         self.age = profile.age;
         self.deaths = profile.deaths;
         self.kills = profile.kills;
@@ -219,8 +230,11 @@ impl Player {
         crate::infra::profiles::Profile {
             slots: self.inv.slots.to_vec(),
             table: self.table.to_vec(),
-            cursor: self.inv.cursor,
+            cursor: self.inv.cursor.clone(),
             xp: self.xp,
+            xp_bar_points: self.xp_bar_points,
+            station_inputs: self.station.inputs.clone(),
+            enchantment_seed: Some(self.station.seed),
             age: self.age,
             deaths: self.deaths,
             kills: self.kills,
@@ -340,11 +354,11 @@ impl Room {
             p.send(p.abilities());
         }
         if let Some(stack) = reply.kit {
-            let before = p.inv.slots;
+            let before = p.inv.slots.clone();
             if p.inv.add(stack) {
                 for (i, item) in p.inv.slots.iter().enumerate() {
                     if before[i] != *item {
-                        p.send(p::slot(0, i as i16, *item));
+                        p.send(p::slot(0, i as i16, item.clone()));
                     }
                 }
             }

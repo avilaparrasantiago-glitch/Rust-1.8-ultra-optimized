@@ -1,15 +1,43 @@
+mod anvil;
+mod enchant;
+mod registry;
+mod station;
+mod tags;
+pub(super) use station::{Click, Station};
+
 use super::{Player, Room, Window, p, reachable};
-use crate::{ world::arena::BlockPos, sim::crafting::{self, Furnace}, sim::inventory::{click_one, transfer}, net::packets::Stack, net::wire::{Packet, WriteWire} };
+use crate::{
+    net::packets::Stack,
+    net::wire::{Packet, WriteWire},
+    sim::crafting::{self, Furnace},
+    sim::inventory::{click_one, transfer},
+    world::arena::BlockPos,
+};
 use bytes::BufMut;
 
 impl Room {
     pub(super) fn open_window(&mut self, i: usize, pos: BlockPos, id: u16) {
+        self.close_window(i);
         let p = &mut self.players[i];
+        if p.station.inputs.iter().any(Option::is_some) {
+            return;
+        }
+        p.window_id = p.window_id % 100 + 1;
+        p.station.reset_transaction();
         let (window, kind, name, count) = if id == 58 {
             (
                 Window::Table(pos),
                 "minecraft:crafting_table",
                 "Crafting",
+                0,
+            )
+        } else if id == 145 {
+            (Window::Anvil(pos), "minecraft:anvil", "Repair & Name", 0)
+        } else if id == 116 {
+            (
+                Window::Enchantment(pos),
+                "minecraft:enchanting_table",
+                "Enchant",
                 0,
             )
         } else {
@@ -18,36 +46,60 @@ impl Room {
         };
         p.window = Some(window);
         p.send(Packet::new(0x2d, |w| {
-            w.put_u8(1);
+            w.put_u8(p.window_id);
             w.string(kind);
             w.string(&serde_json::json!({"text":name}).to_string());
             w.put_u8(count);
         }));
-        send_contents(p, window, self.furnaces.get(&pos));
+        if window.station() {
+            self.refresh_station(i);
+        } else {
+            send_contents(p, window, self.furnaces.get(&pos));
+        }
     }
-    pub(super) fn window_click(
-        &mut self,
-        i: usize,
-        window: u8,
-        idx: i16,
-        button: u8,
-        seq: i16,
-        mode: u8,
-    ) {
+    fn window_click(&mut self, i: usize, click: Click) {
+        let Click {
+            window,
+            slot: idx,
+            button,
+            sequence: seq,
+            mode,
+            ..
+        } = click;
         let active = self.players[i].window;
         let player = &mut self.players[i];
-        let before = player.inv.slots;
+        let before = player.inv.clone();
+        let table = player.table.clone();
+        let furnace = match active {
+            Some(Window::Furnace(pos)) => self.furnaces.get(&pos).map(|f| (pos, f.slots.clone())),
+            _ => None,
+        };
+        let original = match active {
+            None => before.slots.get(idx as usize).cloned().flatten(),
+            Some(w) if (w.offset()..w.offset() + 36).contains(&idx) => {
+                before.slots[(idx - w.offset() + 9) as usize].clone()
+            }
+            Some(Window::Table(_)) if idx == 0 => crafting::craft(&table, 3),
+            Some(Window::Table(_)) if (1..=9).contains(&idx) => table[idx as usize - 1].clone(),
+            Some(Window::Furnace(_)) => furnace
+                .as_ref()
+                .and_then(|(_, slots)| slots.get(idx as usize))
+                .cloned()
+                .flatten(),
+            _ => None,
+        };
         let mut refresh = None;
-        let ok = match (active, window) {
+        let applied = match (active, window) {
             (None, 0) => {
                 let ok = player.inv.click(idx, button, mode);
                 player.inv.slots[0] = crafting::craft(&player.inv.slots[1..5], 2);
                 ok
             }
-            (Some(w), 1) => {
+            (Some(w), id) if id == player.window_id => {
                 let (pos, offset) = match w {
                     Window::Table(p) => (p, 10),
                     Window::Furnace(p) => (p, 3),
+                    Window::Anvil(_) | Window::Enchantment(_) => return,
                 };
                 if !reachable(player, pos)
                     || !matches!(
@@ -55,7 +107,7 @@ impl Room {
                         (Window::Table(_), 58) | (Window::Furnace(_), 61 | 62)
                     )
                 {
-                    player.send(Packet::new(0x2e, |w| w.put_u8(1)));
+                    player.send(Packet::new(0x2e, |w| w.put_u8(player.window_id)));
                     player.window = None;
                     return;
                 }
@@ -64,11 +116,13 @@ impl Room {
                     let source = (9 + idx - offset) as usize;
                     if mode == 1 && button <= 1 {
                         match w {
+                            Window::Anvil(_) | Window::Enchantment(_) => false,
                             Window::Table(_) => player.inv.click(source as i16, button, 1),
                             Window::Furnace(_) => {
                                 let machine = self.furnaces.entry(pos).or_default();
                                 let slot = usize::from(
                                     player.inv.slots[source]
+                                        .as_ref()
                                         .is_some_and(|s| matches!(s.id, 263 | 5 | 17 | 280)),
                                 );
                                 transfer(
@@ -118,7 +172,29 @@ impl Room {
             }
             _ => false,
         };
-        player.send(Packet::new(0x32, |w| {
+        let moved = before.slots != player.inv.slots
+            || table != player.table
+            || furnace.as_ref().is_some_and(|(pos, slots)| {
+                self.furnaces.get(pos).is_some_and(|f| f.slots != *slots)
+            });
+        let expected = if mode == 0 || (mode == 1 && moved) {
+            original.as_ref()
+        } else {
+            None
+        };
+        let ok =
+            applied && click.matches_prediction(expected) && player.hp > 0. && player.mode != 3;
+        if !ok {
+            player.inv = before.clone();
+            player.table = table;
+            if let Some((pos, slots)) = furnace
+                && let Some(f) = self.furnaces.get_mut(&pos)
+            {
+                f.slots = slots;
+            }
+            player.station.rejected = Some((window, seq));
+        }
+        player.send(Packet::inline(0x32, |w| {
             w.put_u8(window);
             w.put_i16(seq);
             w.put_u8(ok as u8);
@@ -133,42 +209,43 @@ impl Room {
                 for (j, peer) in self.players.iter().enumerate() {
                     if j != i && peer.window == Some(w) {
                         for (slot, item) in f.slots.iter().enumerate() {
-                            peer.send(p::slot(1, slot as i16, *item));
+                            peer.send(p::slot(peer.window_id as i8, slot as i16, item.clone()));
                         }
                     }
                 }
             }
         } else {
             for (j, item) in player.inv.slots.iter().enumerate() {
-                if !ok || before[j] != *item {
-                    player.send(p::slot(0, j as i16, *item));
+                if !ok || before.slots[j] != *item {
+                    player.send(p::slot(0, j as i16, item.clone()));
                 }
             }
         }
         let player = &self.players[i];
-        player.send(p::slot(-1, -1, player.inv.cursor));
+        player.send(p::slot(-1, -1, player.inv.cursor.clone()));
     }
 }
 fn send_contents(p: &Player, w: Window, f: Option<&Furnace>) {
     let offset = match w {
         Window::Table(_) => {
-            p.send(p::slot(1, 0, crafting::craft(&p.table, 3)));
+            p.send(p::slot(p.window_id as i8, 0, crafting::craft(&p.table, 3)));
             for (j, item) in p.table.iter().enumerate() {
-                p.send(p::slot(1, 1 + j as i16, *item));
+                p.send(p::slot(p.window_id as i8, 1 + j as i16, item.clone()));
             }
             10
         }
+        Window::Anvil(_) | Window::Enchantment(_) => return,
         Window::Furnace(_) => {
             if let Some(f) = f {
                 for (j, item) in f.slots.iter().enumerate() {
-                    p.send(p::slot(1, j as i16, *item));
+                    p.send(p::slot(p.window_id as i8, j as i16, item.clone()));
                 }
             }
             3
         }
     };
     for (j, item) in p.inv.slots[9..].iter().enumerate() {
-        p.send(p::slot(1, offset + j as i16, *item));
+        p.send(p::slot(p.window_id as i8, offset + j as i16, item.clone()));
     }
 }
 fn container_click(
@@ -182,8 +259,8 @@ fn container_click(
         return false;
     }
     if mode == 1 {
-        if let Some(stack) = *slot
-            && inv.add(stack)
+        if let Some(stack) = slot.as_ref()
+            && inv.add(stack.clone())
         {
             *slot = None;
         }

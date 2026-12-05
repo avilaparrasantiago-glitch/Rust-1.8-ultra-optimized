@@ -2,6 +2,7 @@ pub mod anvil;
 pub mod arena;
 pub mod end;
 mod generation;
+pub(crate) use generation::JavaRandom;
 pub mod legacy_terrain;
 pub mod nether;
 pub mod overworld;

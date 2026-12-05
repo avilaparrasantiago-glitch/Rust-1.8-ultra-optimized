@@ -82,12 +82,14 @@ impl Room {
         ));
         for (i, item) in player.inv.slots.iter().enumerate() {
             if item.is_some() {
-                player.send(p::slot(0, i as i16, *item));
+                player.send(p::slot(0, i as i16, item.clone()));
             }
         }
-        player.send(p::slot(-1, -1, player.inv.cursor));
+        player.send(p::slot(-1, -1, player.inv.cursor.clone()));
         player.teleport(spawn);
         self.players.push(*player);
+        let index = self.players.len() - 1;
+        if self.players[index].station.inputs.iter().any(Option::is_some) { self.close_window(index); }
         self.notify_script(self.players.len() - 1, "join", 0);
     }
 }

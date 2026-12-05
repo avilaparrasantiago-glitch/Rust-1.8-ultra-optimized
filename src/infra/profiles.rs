@@ -18,7 +18,10 @@ pub struct Profile {
     pub slots: Vec<Option<Stack>>,
     pub cursor: Option<Stack>,
     pub table: Vec<Option<Stack>>,
+    pub station_inputs: [Option<Stack>;2],
+    pub enchantment_seed: Option<i32>,
     pub xp: i32,
+    pub xp_bar_points: Option<f64>,
     pub age: u64,
     pub deaths: i32,
     pub kills: i32,
@@ -30,12 +33,14 @@ impl Profile {
         if (!self.slots.is_empty() && self.slots.len() != 45)
             || (!self.table.is_empty() && self.table.len() != 9)
             || self.xp < 0
+            || self.xp_bar_points.is_some_and(|p| !(0.0..=f64::from(i32::MAX)).contains(&p))
             || self.age > i64::MAX as u64
             || self.scores.len() > 4096
             || self
                 .slots
                 .iter()
                 .chain(&self.table)
+                .chain(&self.station_inputs)
                 .flatten()
                 .chain(self.cursor.iter())
                 .any(|s| s.id <= 0 || s.count == 0 || s.count > 64)
@@ -54,7 +59,7 @@ struct Write {
     data: Profile,
 }
 enum Message {
-    Save(Write),
+    Save(Box<Write>),
     Shutdown(oneshot::Sender<io::Result<()>>),
 }
 pub struct Profiles {
@@ -71,23 +76,23 @@ pub struct Lease {
 impl Lease {
     pub fn checkpoint(&mut self, data: Profile) {
         self.seq += 1;
-        let _ = self.tx.try_send(Message::Save(Write {
+        let _ = self.tx.try_send(Message::Save(Box::new(Write {
             uuid: self.uuid,
             owner: self.owner,
             seq: self.seq,
             end: false,
             data,
-        }));
+        })));
     }
     pub fn finish(mut self, data: Profile) {
         self.seq += 1;
-        self.reserved.take().unwrap().send(Message::Save(Write {
+        self.reserved.take().unwrap().send(Message::Save(Box::new(Write {
             uuid: self.uuid,
             owner: self.owner,
             seq: self.seq,
             end: true,
             data,
-        }));
+        })));
     }
 }
 fn now() -> i64 {

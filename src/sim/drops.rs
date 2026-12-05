@@ -1,4 +1,4 @@
-use super::{Player, Room, Window};
+use super::{Player, Room};
 use crate::{ world::arena::BlockPos, sim::entities::{Entity, EntityArena, EntityKind}, net::packets::{self as p, Stack}, net::wire::{Packet, WriteWire} };
 
 impl Room {
@@ -8,6 +8,7 @@ impl Room {
             let stack = Stack {
                 id: if block == 2 { 3 } else { block as i16 },
                 count: 1,
+                tag: Default::default(),
                 damage: (state & 15) as i16,
             };
             let (x, y, z) = pos;
@@ -89,7 +90,7 @@ pub(super) fn collect_drops(entities: &mut EntityArena, players: &mut [Player]) 
         if let EntityKind::Orb { value } = e.kind {
             return attract_orb(e, value, players);
         }
-        let EntityKind::Item(stack) = e.kind else {
+        let EntityKind::Item(ref stack) = e.kind else {
             return true;
         };
         if e.age < 10 {
@@ -104,8 +105,8 @@ pub(super) fn collect_drops(entities: &mut EntityArena, players: &mut [Player]) 
             {
                 continue;
             }
-            let before = player.inv.slots;
-            if !player.inv.add(stack) {
+            let before = player.inv.slots.clone();
+            if !player.inv.add(stack.clone()) {
                 continue;
             }
             let collector = player.id;
@@ -134,12 +135,11 @@ fn within_pickup_box([x, y, z]: [f64; 3], [ix, iy, iz]: [f64; 3]) -> bool {
 fn sync_slots(player: &Player, before: &[Option<Stack>; 45]) {
     let (window, offset) = match player.window {
         None => (0, 9),
-        Some(Window::Table(_)) => (1, 10),
-        Some(Window::Furnace(_)) => (1, 3),
+        Some(w) => (player.window_id as i8, w.offset()),
     };
     for (i, (old, new)) in before[9..].iter().zip(&player.inv.slots[9..]).enumerate() {
         if old != new {
-            player.send(p::slot(window, offset + i as i16, *new));
+            player.send(p::slot(window, offset + i as i16, new.clone()));
         }
     }
 }
@@ -154,11 +154,12 @@ mod tests {
             id: 3,
             count: 1,
             damage: 0,
+            tag: Default::default(),
         };
         let mut arena = EntityArena::with_capacity(1);
         let handle = arena
             .insert(Entity {
-                kind: EntityKind::Item(stack),
+                kind: EntityKind::Item(stack.clone()),
                 position: [0.; 3],
                 velocity: [0.; 3],
                 age: 10,
@@ -179,7 +180,7 @@ mod tests {
             players.push(p);
             outputs.push(rx);
         }
-        players[0].inv.slots[9..].fill(Some(Stack { count: 64, ..stack }));
+        players[0].inv.slots[9..].fill(Some(Stack { count: 64, ..stack.clone() }));
         players[1].pos = [2., 0., 0.];
         collect_drops(&mut arena, &mut players);
         assert!(arena.get(handle).is_some());

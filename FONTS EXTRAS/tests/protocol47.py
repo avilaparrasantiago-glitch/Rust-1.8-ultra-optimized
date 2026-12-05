@@ -253,7 +253,8 @@ class PlayTests(unittest.TestCase):
                 # /give can put the eye in the main inventory. Equip it before use.
                 if slot != 36:
                     for sequence, clicked in enumerate((slot, 36), 1):
-                        c.send(0x0e, struct.pack(">BhBhBh", 0, clicked, 0, sequence, 0, -1))
+                        claimed = update[3:] if clicked == slot else b"\xff\xff"
+                        c.send(0x0e, struct.pack(">BhBhB", 0, clicked, 0, sequence, 0) + claimed)
                     c.until(0x2f, lambda b: b[1:5] == struct.pack(">hh", 36, 381))
                 c.send(0x08, bytes([255]) * 9 + struct.pack(">hbh", 381, 1, 0) + bytes(4))
                 spawn = c.until(0x0e, lambda b: b[number(b)[1]] == 72)

@@ -144,3 +144,12 @@ Criterion measured **135.37 ms per cold batch** (95% interval 134.13–138.28 ms
 The release room measurement covered eight sessions and 160 measured ticks after warm-up. It recorded 3,328 distant deliveries, zero room-thread allocations, zero 50 ms overruns and a maximum tick of 2.407 ms. A separate sampled CPU flamegraph of the cold batch attributed the largest engine sample counts to surface/primer completion, ore placement, octave sampling and tunnel replay. Profiling added enough overhead for that run to take 1.236 ms/column. It passed the digest and missed the strict timing assertion.
 
 The separate release Criterion benchmark instantiated a room world from an 81-column template already resident in RAM in 112.75 ns (95% interval 111.23–113.68 ns). Template creation and file loading occur outside this measurement.
+
+## 2026-12-05 · T4.1 · Anvil and enchantment table transactions
+
+The first regression reproduced the loss of the display name between a creative slot update and the outgoing Set Slot packet. Item stacks now retain their wire NBT across storage, cursor movement, pickups and profile serialization. Legacy profiles still load with empty tags and receive an enchantment seed on first use.
+
+Using block 145 or 116 opens a player-owned window with a rotating protocol ID. The anvil computes a preview from damage, materials, existing enchantments, the requested name and prior work. Taking a valid preview charges levels and consumes its inputs. The enchanting table checks the bookshelf gaps, sends all three seeded costs and clues, and checks XP and lapis before applying a selection. The simulation validates client slot predictions and resynchronizes rejected transactions. Reach, block replacement and closure invalidate workstation access.
+
+The reference tools under `FONTS EXTRAS/tools/` ran against the SHA-1-verified official 1.8.8 and 1.8.9 dedicated servers. Each version produced identical registry values, 60 anvil outcomes and 216 enchanting offers. The Rust tests read the saved fixtures under `FONTS EXTRAS/vectors/T4.1/`. The workstation TCP test checks an NBT mismatch, the rejection acknowledgement, renaming, stale window IDs, lapis and level consumption. All 17 existing TCP tests also passed. Workspace compilation and Clippy with warnings denied passed with locked dependencies. Hotbar swaps and double-click collection remain in T4.4. The next block is T4.2.
+The final locked Nextest run passed all 118 active tests across seven binaries in 54.163 seconds. Six opt-in tests were skipped.

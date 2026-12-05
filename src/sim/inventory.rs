@@ -16,15 +16,15 @@ pub struct Inventory {
 impl Default for Inventory {
     fn default() -> Self {
         Self {
-            slots: [None; 45],
+            slots: [const { None }; 45],
             cursor: None,
             held: 0,
             drag: None,
         }
     }
 }
-fn matches(a: Stack, b: Stack) -> bool {
-    a.id == b.id && a.damage == b.damage
+fn matches(a: &Stack, b: &Stack) -> bool {
+    a.same_item(b)
 }
 fn limit(id: i16) -> u8 {
     match id {
@@ -43,42 +43,59 @@ fn limit(id: i16) -> u8 {
         | 359
         | 373
         | 386
-        | 387 => 1,
+        | 387
+        | 398
+        | 403 => 1,
         323 | 332 | 344 | 368 => 16,
         _ => 64,
     }
 }
 pub(crate) fn transfer(src: &mut Option<Stack>, dst: &mut Option<Stack>, max: u8) -> u8 {
-    let Some(mut a) = *src else { return 0 };
-    let mut b = dst.unwrap_or(Stack { count: 0, ..a });
-    if !matches(a, b) {
+    let Some(a) = src.as_mut() else { return 0 };
+    if dst.as_ref().is_some_and(|b| !matches(a, b)) {
         return 0;
     }
-    let n = a.count.min(limit(a.id).saturating_sub(b.count)).min(max);
+    let n = a
+        .count
+        .min(limit(a.id).saturating_sub(dst.as_ref().map_or(0, |b| b.count)))
+        .min(max);
     if n > 0 {
         a.count -= n;
-        b.count += n;
-        *dst = Some(b);
-        *src = (a.count != 0).then_some(a);
+        dst.get_or_insert_with(|| Stack {
+            count: 0,
+            ..a.clone()
+        })
+        .count += n;
+        if a.count == 0 {
+            *src = None;
+        }
     }
     n
 }
 impl Inventory {
     pub fn add(&mut self, item: Stack) -> bool {
-        let mut copy = self.slots;
+        let mut copy = self.clone();
         let mut source = Some(item);
+        copy.merge_storage(&mut source, false);
+        if source.is_some() {
+            return false;
+        }
+        self.slots = copy.slots;
+        true
+    }
+    pub(in crate::sim) fn merge_storage(&mut self, source: &mut Option<Stack>, reverse: bool) {
         for empty in [false, true] {
-            for dst in &mut copy[9..] {
+            for n in 9..45 {
+                let index = if reverse { 53 - n } else { n };
+                let dst = &mut self.slots[index];
                 if dst.is_none() == empty {
-                    transfer(&mut source, dst, 64);
+                    transfer(source, dst, 64);
                 }
                 if source.is_none() {
-                    self.slots = copy;
-                    return true;
+                    return;
                 }
             }
         }
-        false
     }
     pub fn click(&mut self, idx: i16, button: u8, mode: u8) -> bool {
         if mode == 5 {
@@ -153,9 +170,9 @@ impl Inventory {
             return false;
         }
         if stage == 1 && (9..45).contains(&idx) {
-            if self.slots[idx as usize]
-                .is_none_or(|s| matches(s, self.cursor.unwrap()) && s.count < limit(s.id))
-            {
+            if self.slots[idx as usize].as_ref().is_none_or(|s| {
+                self.cursor.as_ref().is_some_and(|c| matches(s, c)) && s.count < limit(s.id)
+            }) {
                 drag.slots |= 1u64 << idx;
             }
             self.drag = Some(drag);
@@ -165,7 +182,7 @@ impl Inventory {
             return false;
         }
         let n = if kind == 0 {
-            self.cursor.unwrap().count / drag.slots.count_ones() as u8
+            self.cursor.as_ref().map_or(0, |s| s.count) / drag.slots.count_ones() as u8
         } else {
             1
         };
@@ -183,10 +200,10 @@ pub(crate) fn click_one(cursor: &mut Option<Stack>, slot: &mut Option<Stack>, bu
         let n = if button == 0 {
             64
         } else {
-            slot.map_or(0, |v| v.count.div_ceil(2))
+            slot.as_ref().map_or(0, |v| v.count.div_ceil(2))
         };
         transfer(slot, cursor, n);
-    } else if let (Some(a), Some(b)) = (*cursor, *slot)
+    } else if let (Some(a), Some(b)) = (cursor.as_ref(), slot.as_ref())
         && !matches(a, b)
     {
         std::mem::swap(cursor, slot);
@@ -200,7 +217,7 @@ impl Inventory {
             return self.add(item);
         }
         let mut src = Some(item);
-        let mut cursor = self.cursor;
+        let mut cursor = self.cursor.clone();
         transfer(&mut src, &mut cursor, 64);
         if src.is_some() {
             return false;

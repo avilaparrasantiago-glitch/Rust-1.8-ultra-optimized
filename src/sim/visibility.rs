@@ -104,13 +104,11 @@ fn spawn(id: i32, e: &Entity, pos: [i32; 3]) -> (Packet, Option<Packet>) {
         }
     });
     let extra = match e.kind {
-        EntityKind::Item(stack) => Some(Packet::new(0x1c, |w| {
+        EntityKind::Item(ref stack) => Some(Packet::new(0x1c, |w| {
             w.var(id);
             w.put_u8(0xaa);
-            w.put_i16(stack.id);
-            w.put_u8(stack.count);
-            w.put_i16(stack.damage);
-            w.extend_from_slice(&[0, 0x7f]);
+            stack.write(w);
+            w.put_u8(0x7f);
         })),
         _ => None,
     };
@@ -250,6 +248,7 @@ mod tests {
             id: 5,
             count: 2,
             damage: 3,
+            tag: Default::default(),
         });
         let (item, metadata) = spawn(1, &e, [0; 3]);
         assert_eq!(
@@ -298,7 +297,7 @@ mod tests {
             velocity: [1., 0., 0.],
             age: 0,
         };
-        let id = arena.insert(orb).unwrap();
+        let id = arena.insert(orb.clone()).unwrap();
         broadcast(&world, 0, &arena, &grid, &mut players, Default::default());
         let first = receivers[0].try_recv().unwrap();
         assert_eq!(

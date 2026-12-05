@@ -14,7 +14,7 @@ impl EntityId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EntityKind {
     EnderEye { target: [f64; 3] },
     Item(Stack),
@@ -25,7 +25,7 @@ pub enum EntityKind {
     Villager { profession: i32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entity {
     pub kind: EntityKind,
     pub position: [f64; 3],
@@ -255,7 +255,7 @@ mod elastic_tests {
         for i in 0..64 {
             let mut entity = Entity::ender_eye([i as f64, 8., 0.], [4., 9., 6.]);
             entity.age = 79 + (i % 3) as u64;
-            assert_eq!(serial.insert(entity), parallel.insert(entity));
+            assert_eq!(serial.insert(entity.clone()), parallel.insert(entity));
         }
         for _ in 0..4 {
             let active = |e: &Entity| e.position[0] > 12.;
@@ -263,7 +263,7 @@ mod elastic_tests {
             parallel.tick_parallel(&pool, 3, active);
             assert!(serial.iter().eq(parallel.iter()));
             let item = Entity::ender_eye([15., 0., 0.], [25., 0., 0.]);
-            assert_eq!(serial.insert(item), parallel.insert(item));
+            assert_eq!(serial.insert(item.clone()), parallel.insert(item));
         }
     }
 }

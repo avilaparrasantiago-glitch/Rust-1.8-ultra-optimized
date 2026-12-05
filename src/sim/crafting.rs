@@ -18,9 +18,10 @@ const fn item(id: i16, count: u8) -> Stack {
         id,
         count,
         damage: 0,
+        tag: bytes::Bytes::new(),
     }
 }
-const RECIPES: &[Recipe] = &[
+static RECIPES: [Recipe; 9] = [
     Recipe {
         input: Pattern::Shapeless(&[17]),
         output: item(5, 4),
@@ -135,7 +136,7 @@ impl Pattern {
                                         cells[(y - dy) * width
                                             + if mirrored { width - 1 - local } else { local }]
                                     };
-                                grid[i].map_or(0, |s| s.id) == want
+                                grid[i].as_ref().map_or(0, |s| s.id) == want
                             });
                             if matched {
                                 return true;
@@ -153,7 +154,7 @@ pub fn craft(grid: &[Option<Stack>], size: usize) -> Option<Stack> {
         .iter()
         .find(|r| r.input.matches(grid, size))
         .map(|r| {
-            let mut out = r.output;
+            let mut out = r.output.clone();
             if out.id == 5 {
                 out.damage = grid.iter().flatten().next().unwrap().damage & 3;
             }
@@ -170,9 +171,9 @@ pub struct Furnace {
 }
 impl Furnace {
     pub fn tick(&mut self) -> bool {
-        let before = self.slots;
+        let before = self.slots.clone();
         self.burn = self.burn.saturating_sub(1);
-        let output = self.slots[0].and_then(|s| match s.id {
+        let output = self.slots[0].as_ref().and_then(|s| match s.id {
             4 => Some(1),
             12 => Some(20),
             14 => Some(266),
@@ -183,13 +184,13 @@ impl Furnace {
             _ => None,
         });
         let Some(id) =
-            output.filter(|&id| self.slots[2].is_none_or(|s| s.id == id && s.count < 64))
+            output.filter(|&id| self.slots[2].as_ref().is_none_or(|s| s.id == id && s.count < 64))
         else {
             self.cook = 0;
             return false;
         };
         if self.burn == 0
-            && let Some(fuel) = self.slots[1]
+            && let Some(fuel) = &self.slots[1]
         {
             self.fuel_time = match fuel.id {
                 263 => 1600,

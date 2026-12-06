@@ -71,6 +71,7 @@ impl Window {
         match self {
             Self::Table(_) => 10,
             Self::Furnace(_) | Self::Anvil(_) => 3,
+            Self::Container(_, id) => super::super::redstone::slots(id) as i16,
             Self::Enchantment(_) => 2,
         }
     }
@@ -79,7 +80,11 @@ impl Window {
     }
     fn position(self) -> BlockPos {
         match self {
-            Self::Table(p) | Self::Anvil(p) | Self::Enchantment(p) | Self::Furnace(p) => p,
+            Self::Table(p)
+            | Self::Anvil(p)
+            | Self::Enchantment(p)
+            | Self::Furnace(p)
+            | Self::Container(p, _) => p,
         }
     }
 }

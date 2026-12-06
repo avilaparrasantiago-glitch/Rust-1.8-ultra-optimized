@@ -153,3 +153,25 @@ Using block 145 or 116 opens a player-owned window with a rotating protocol ID. 
 
 The reference tools under `FONTS EXTRAS/tools/` ran against the SHA-1-verified official 1.8.8 and 1.8.9 dedicated servers. Each version produced identical registry values, 60 anvil outcomes and 216 enchanting offers. The Rust tests read the saved fixtures under `FONTS EXTRAS/vectors/T4.1/`. The workstation TCP test checks an NBT mismatch, the rejection acknowledgement, renaming, stale window IDs, lapis and level consumption. All 17 existing TCP tests also passed. Workspace compilation and Clippy with warnings denied passed with locked dependencies. Hotbar swaps and double-click collection remain in T4.4. The next block is T4.2.
 The final locked Nextest run passed all 118 active tests across seven binaries in 54.163 seconds. Six opt-in tests were skipped.
+
+## 2026-12-06 · T4.2 · Component-driven redstone
+
+The room now propagates directional weak and strong power and settles dust changes between scheduled component ticks. Scheduled events use their due tick, priority and insertion order. The circuit handles repeater delays and locking, comparator mode and inventory input, torch burnout, piston movements, sensors, doors, rails, hoppers, dispensers, droppers and primed TNT. Player block edits, container transactions and generated columns feed the same circuit. The world writer saves device inventories, comparator output, moving blocks and pending circuit updates in `redstone.json` alongside region data.
+
+**Reference runs.** Java 8 ran the reference tools against the official dedicated servers with SHA-1 `5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7` (1.8.8) and `b58b2ceb36e01bcd8dbf49c8fb66c55a9f0676cd` (1.8.9). Both produced identical files under `FONTS EXTRAS/vectors/T4.2/`.
+
+| File | Rows | Coverage |
+| --- | ---: | --- |
+| `components.txt` | 1,119 | Block properties, blast resistance, directional outputs, repeater delays and 512 comparator input combinations |
+| `devices.txt` | 852 | Piston power positions and push plans, dust topology, scheduled order, daylight levels, burnout, hopper transfers and dispenser and dropper pulses |
+| `pulses.txt` | 318 | Repeater and lamp state for each tick of 15 pulses |
+| `lines.txt` | 36 | Six consecutive block states on each tick of a dust, repeater and lamp circuit using Vanilla neighbor callbacks |
+| `items.txt` | 337 | Names, numeric IDs and stack limits from the registered items |
+
+To regenerate, compile `TerrainReference`, `RedstoneReference`, `RedstoneTrace`, `LineTrace` and `DeviceTrace` together with the chosen server JAR on the Java 8 classpath. Run `RedstoneReference components.txt items.txt`, `RedstoneTrace pulses.txt`, `LineTrace lines.txt` and `DeviceTrace devices.txt`, with the compiled classes and the same JAR on the runtime classpath. Repeat for the other version and compare the files.
+
+**Rust and TCP coverage.** The regressions include the 12/13-block piston boundary, slime attachments, sticky retraction during a short pulse, the eighth torch shutdown and 160-tick retry, TNT expiry, bedrock survival, and restoring an inventory and a scheduled pulse from a snapshot. The allocation counter covers 272 warmed ticks of a changing lever, dust, repeater and lamp line. The TCP scenario uses a player to switch a lamp, fill a powered hopper, remove its power and read the transferred item from a chest.
+
+The fixtures establish parity for the states and circuits listed above. Global world tick order, general entity collision physics and changing weather remain under T4.6, T4.7 and T4.8.
+
+**Final verification.** The locked workspace check and Clippy with warnings denied passed on Windows GNU. Nextest passed all 132 active tests across seven binaries in 34.316 seconds, with six opt-in tests skipped. All 19 TCP tests passed against the freshly built debug server in 33.337 seconds. The warmed circuit test recorded zero allocations. The next block is T4.3.

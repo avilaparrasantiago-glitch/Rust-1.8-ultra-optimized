@@ -2,14 +2,18 @@ use crate::{ world::anvil::{self, Edits}, world::arena::Template };
 use crossbeam_channel::{Sender, TrySendError};
 use std::{fs::File, io, path::Path, sync::Arc, thread::JoinHandle};
 
+pub(crate) mod circuit;
+use circuit::SavedCircuit;
+
 enum Save {
-    Snapshot(Arc<Edits>),
-    Stop(Arc<Edits>),
+    Snapshot(Arc<Edits>, Option<SavedCircuit>),
+    Stop(Arc<Edits>, Option<SavedCircuit>),
 }
 
 type Opened = (Store, Arc<Template>, Arc<Edits>);
 pub struct Store {
     pub(crate) legacy: bool,
+    pub(crate) circuit: Option<SavedCircuit>,
     tx: Sender<Save>,
     worker: Option<JoinHandle<io::Result<()>>>,
 }
@@ -119,6 +123,12 @@ impl Store {
             tmp.as_file().sync_all()?;
             tmp.persist_noclobber(marker).map_err(|e| e.error)?;
         }
+        let circuit_path = dir.join("redstone.json");
+        let circuit = match File::open(&circuit_path) {
+            Ok(file) => Some(serde_json::from_reader(io::BufReader::new(file))?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
         let world = template.clone();
         let dir = dir.to_owned();
         let (tx, rx) = crossbeam_channel::bounded(1);
@@ -126,7 +136,7 @@ impl Store {
             .name("anvil-writer".into())
             .spawn(move || {
                 let _owner: File = lease;
-                let mut save = |s: &Edits| -> io::Result<()> {
+                let mut save = |s: &Edits, circuit: Option<SavedCircuit>| -> io::Result<()> {
                     if let Some(j) = &mut journal {
                         j.flush()?;
                     }
@@ -134,16 +144,26 @@ impl Store {
                     if normal {
                         write_deltas(&dir, &deltas, &world, s)?;
                     }
+                    if let Some(snapshot) = circuit {
+                        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+                        {
+                            let mut writer = io::BufWriter::new(&mut file);
+                            serde_json::to_writer(&mut writer, &snapshot)?;
+                            io::Write::flush(&mut writer)?;
+                        }
+                        file.as_file().sync_all()?;
+                        file.persist(&circuit_path).map_err(|e| e.error)?;
+                    }
                     Ok(())
                 };
                 while let Ok(event) = rx.recv() {
                     match event {
-                        Save::Snapshot(s) => {
-                            if let Err(e) = save(&s) {
+                        Save::Snapshot(s, circuit) => {
+                            if let Err(e) = save(&s, circuit) {
                                 eprintln!("Anvil save failed for {}: {e}", dir.display());
                             }
                         }
-                        Save::Stop(s) => return save(&s),
+                        Save::Stop(s, circuit) => return save(&s, circuit),
                     }
                 }
                 Ok(())
@@ -151,6 +171,7 @@ impl Store {
         Ok((
             Self {
                 legacy,
+                circuit,
                 tx,
                 worker: Some(worker),
             },
@@ -159,13 +180,25 @@ impl Store {
         ))
     }
     pub fn save(&self, edits: Arc<Edits>) -> bool {
-        match self.tx.try_send(Save::Snapshot(edits)) {
+        self.save_circuit(edits, None)
+    }
+    pub(crate) fn save_circuit(&self, edits: Arc<Edits>, circuit: Option<SavedCircuit>) -> bool {
+        match self.tx.try_send(Save::Snapshot(edits, circuit)) {
             Ok(()) => true,
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
         }
     }
     pub fn close(&mut self, edits: Arc<Edits>) -> io::Result<()> {
-        self.tx.send(Save::Stop(edits)).map_err(io::Error::other)?;
+        self.close_circuit(edits, None)
+    }
+    pub(crate) fn close_circuit(
+        &mut self,
+        edits: Arc<Edits>,
+        circuit: Option<SavedCircuit>,
+    ) -> io::Result<()> {
+        self.tx
+            .send(Save::Stop(edits, circuit))
+            .map_err(io::Error::other)?;
         self.worker
             .take()
             .unwrap()

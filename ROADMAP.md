@@ -1,4 +1,4 @@
-﻿# ROADMAP — SyRust
+# ROADMAP — SyRust
 
 **SyRust** is a high-performance server engine and distributed network ecosystem for Minecraft Java 1.8.8 / 1.8.9 (Protocol 47) written from scratch in Rust.
 
@@ -10,10 +10,10 @@
 
 ## Next Active Block
 
-T4.1 adds the Protocol 47 anvil and enchantment table, including item metadata, level costs and transaction validation. The verification vectors cover both official dedicated server versions.
+T4.2 connects component-driven redstone to the room tick, player interactions and device inventories. The reference fixtures record block states, event order and inventory transfers on the official 1.8.8 and 1.8.9 dedicated servers.
 
-> **T4.2 — Component-driven Redstone**
-> Verify quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT and torch burnout against Vanilla circuit traces.
+> **T4.3 — Mobs**
+> Implement mob state machines, grid pathfinding, spawning and distance-based despawning on the entity arena.
 
 ---
 
@@ -24,7 +24,7 @@ T4.1 adds the Protocol 47 anvil and enchantment table, including item metadata, 
 | **1. Runtime & Transport** | Partial | `io_uring`, 50 ms batching, compression, per-CPU dispatch (`T3.1–T3.2`), and the 4-stage `Ingress -> Core -> Game -> Egress` 7-tier elastic room pipeline (`T3.3`) complete. Residual tick allocations must be eliminated. |
 | **2. Protocol 47** | Partial | Inbound/outbound packets and sanitization covered. Full Vanilla parity validation in advanced gameplay remains. |
 | **3. World & Generation** | Partial | Overworld, Nether, End, and structures (`T2.4a–e`) integrated. The radius-64 horizon passed dense TCP and room allocation tests. T2.4b-1b cold generation passed at a median of `0.996 ms/col` on the reference i3. |
-| **4. Gameplay** | Partial | Core combat, partial inventory, basic redstone, and item drops ready. Mobs (`T4.3`), full redstone (`T4.2`), exact physics (`T4.7`), and weather (`T4.8`) remain. |
+| **4. Gameplay** | Partial | Core combat, partial inventory, component-driven redstone and item drops are implemented. Mobs (`T4.3`), exact physics (`T4.7`) and weather (`T4.8`) remain. |
 | **5. Scripting** | Partial | Luau sandbox and 500 ms hot-reload complete. World R/W Host API (`T5.4`) and AOT plugin loader (`T5.5`) remain. |
 | **6. Distributed & Edge** | Partial | Persistence, SQLx, NATS/Redis, and HMAC forwarding ready. BVH Edge Proxy (`T6.4`), gRPC orchestration (`T6.1`), and eBPF/XDP tooling (`T6.3`) remain. |
 
@@ -61,7 +61,7 @@ T4.1 adds the Protocol 47 anvil and enchantment table, including item metadata, 
 
 ### Phase 4 — Gameplay & Vanilla 1.8.9 Simulation
 - [x] **T4.1** Anvil and Enchantment Table windows and validation (`src/sim/windows.rs` / `src/sim/crafting.rs`).
-- [ ] **T4.2** Component-driven Redstone (quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT, and torch burnout).
+- [x] **T4.2** Component-driven Redstone (quasi-connectivity, comparators, repeaters, pistons, hoppers, dispensers, TNT, and torch burnout).
 - [ ] **T4.3** Mobs on `T1.1`: state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
 - [ ] **T4.4** Remaining inventory interactions (number-key hotbar swaps in containers and double-click stack collection).
 - [ ] **T4.5** Dimension cycle and villages (trading, iron golems, 8:1 Nether portals, and Ender Dragon boss fight / exit portal).

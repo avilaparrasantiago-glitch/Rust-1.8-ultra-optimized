@@ -24,6 +24,7 @@ pub enum Action {
     Ability(bool),
     Attack(i32),
     Sprint(bool),
+    Sneak(bool),
     Swing,
     Close(u8),
     Creative(i16, Option<Stack>),
@@ -187,9 +188,11 @@ pub fn decode(data: &[u8]) -> io::Result<Action> {
             let action = r.var()?;
             r.var()?;
             match action {
+                0 => Action::Sneak(true),
+                1 => Action::Sneak(false),
                 3 => Action::Sprint(true),
                 4 => Action::Sprint(false),
-                0..=6 => Action::Ignore,
+                2 | 5 | 6 => Action::Ignore,
                 _ => return Err(invalid("invalid action")),
             }
         }

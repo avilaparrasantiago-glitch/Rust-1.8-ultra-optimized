@@ -20,6 +20,8 @@ pub enum EntityKind {
     Item(Stack),
     Orb { value: u16 },
     Arrow,
+    Object { kind: u8, data: i32 },
+    PrimedTnt { fuse: u8 },
     EndCrystal { yaw: u8 },
     Mob { kind: u8 },
     Villager { profession: i32 },
@@ -212,10 +214,18 @@ impl EntityArena {
 }
 
 fn advance(entity: &mut Entity) -> bool {
+    if matches!(entity.kind, EntityKind::PrimedTnt { .. }) {
+        entity.velocity[1] -= 0.04;
+    }
     for (position, velocity) in entity.position.iter_mut().zip(entity.velocity) {
         *position += velocity;
     }
     entity.age = entity.age.saturating_add(1);
+    if matches!(entity.kind, EntityKind::PrimedTnt { .. }) {
+        for v in &mut entity.velocity {
+            *v *= 0.98;
+        }
+    }
     if let EntityKind::EnderEye { target } = entity.kind {
         let dx = target[0] - entity.position[0];
         let dz = target[2] - entity.position[2];

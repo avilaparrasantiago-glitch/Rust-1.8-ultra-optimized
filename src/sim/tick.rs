@@ -19,7 +19,10 @@ impl Room {
             worker.finish();
         }
         if let Some(store) = &mut self.store
-            && let Err(e) = store.close(self.world.edits.clone())
+            && let Err(e) = store.close_circuit(
+                self.world.edits.clone(),
+                Some(self.circuit.snapshot(self.tick)),
+            )
         {
             eprintln!("Final world save failed: {e}");
         }
@@ -77,6 +80,7 @@ impl Room {
                 &mut self.entities,
                 self.horizon.as_mut(),
                 self.tier.0 < 2,
+                Some(&mut self.circuit),
             );
         }
         if self.end_origin_pending
@@ -195,8 +199,68 @@ impl Room {
                 self.tier.0 < 4,
                 |p| active((p.0 >> 4, p.2 >> 4)),
             );
+            self.circuit.sample(
+                &mut self.world,
+                (self.tick, self.time, self.weather, self.dimension),
+                &self.players,
+                &self.entities,
+                |p| active((p.0 >> 4, p.2 >> 4)),
+                &mut self.changed,
+            );
+            self.circuit.tick_devices(
+                &mut self.world,
+                self.tick,
+                &mut self.furnaces,
+                &mut self.entities,
+                &mut self.changed,
+                |p| active((p.0 >> 4, p.2 >> 4)),
+            );
+            self.circuit.explosions(
+                &mut self.world,
+                &mut self.entities,
+                &mut self.changed,
+                &mut self.players,
+                active,
+            );
+            for pos in self.circuit.inventory_updates.drain(..) {
+                for player in &self.players {
+                    if matches!(player.window,Some(Window::Container(p,_ )|Window::Furnace(p)) if p==pos)
+                    {
+                        let slots = self
+                            .circuit
+                            .storage
+                            .get(&pos)
+                            .map(Vec::as_slice)
+                            .or_else(|| self.furnaces.get(&pos).map(|f| f.slots.as_slice()));
+                        if let Some(slots) = slots {
+                            for (i, item) in slots.iter().enumerate() {
+                                player.send(p::slot(
+                                    player.window_id as i8,
+                                    i as i16,
+                                    item.clone(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             self.changed.clear();
+        }
+        for (pos, id, event, face) in self.circuit.block_actions.drain(..) {
+            use crate::net::wire::WriteWire;
+            let block_action = Packet::inline(0x24, |w| {
+                w.put_i64(p::packed(pos));
+                w.put_u8(event);
+                w.put_u8(face);
+                w.var(i32::from(id));
+            });
+            let col = (pos.0 >> 4, pos.2 >> 4);
+            for player in &self.players {
+                if player.loaded.contains(&col) || player.far_loaded.contains(&col) {
+                    player.send(block_action.clone());
+                }
+            }
         }
         for &(pos, state) in &self.changed {
             let pkt = p::block(pos, state);
@@ -231,12 +295,8 @@ impl Room {
                 }
             }
         }
-        if self.tier.0 < 3
-            && self.autosave
-            && self.tick.is_multiple_of(1200)
-            && let Some(store) = &self.store
-        {
-            store.save(self.world.edits.clone());
+        if self.tier.0 < 3 && self.autosave && self.tick.is_multiple_of(1200) {
+            self.save_world();
         }
     }
     fn game(&mut self) {

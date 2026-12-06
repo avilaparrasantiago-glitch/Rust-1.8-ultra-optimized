@@ -43,6 +43,7 @@ pub(crate) const ENTITIES_PER_ROOM: usize = 1024;
 pub(crate) enum Window {
     Table(BlockPos),
     Furnace(BlockPos),
+    Container(BlockPos, u16),
     Anvil(BlockPos),
     Enchantment(BlockPos),
 }
@@ -74,6 +75,7 @@ pub struct Player {
     pub flying: bool,
     pub(crate) spectator_flight_multiplier: f32,
     pub(super) sprint: bool,
+    pub(super) sneak: bool,
     pub(super) fall: f64,
     pub spawn: [f64; 3],
     pub(super) pending: Option<([f64; 3], u64)>,
@@ -179,6 +181,7 @@ impl Player {
             flying: false,
             spectator_flight_multiplier: 1.0,
             sprint: false,
+            sneak: false,
             fall: 0.,
             spawn: [0.; 3],
             pending: None,
@@ -378,14 +381,23 @@ impl Room {
         }
         self.local.occupants.fetch_sub(1, Release);
     }
+    pub(crate) fn save_world(&self) -> bool {
+        self.store.as_ref().is_some_and(|s| {
+            s.save_circuit(
+                self.world.edits.clone(),
+                Some(self.circuit.snapshot(self.tick)),
+            )
+        })
+    }
     pub fn broadcast(&self, p: Packet) {
         for player in &self.players {
             player.send(p.clone());
         }
     }
     pub fn set_block(&mut self, pos: BlockPos, state: u16) -> io::Result<()> {
+        let before = self.world.block(pos);
         self.world.set(pos, state)?;
-        self.circuit.changed(pos);
+        self.circuit.edited(&self.world, pos, before, state);
         self.signs.remove(&pos);
         self.furnaces.remove(&pos);
         let col = (pos.0 >> 4, pos.2 >> 4);
@@ -400,8 +412,9 @@ impl Room {
     pub fn edit_many(&mut self, edits: Vec<(BlockPos, u16)>) -> io::Result<()> {
         let mut by_col: BTreeMap<ColumnPos, Vec<(BlockPos, u16)>> = BTreeMap::new();
         for (pos, state) in edits {
+            let before = self.world.block(pos);
             self.world.set(pos, state)?;
-            self.circuit.changed(pos);
+            self.circuit.edited(&self.world, pos, before, state);
             self.signs.remove(&pos);
             self.furnaces.remove(&pos);
             by_col

@@ -112,7 +112,7 @@ impl Generation {
 
     #[cfg(test)]
     fn collect(&mut self, cache: &mut Template, entities: &mut EntityArena) {
-        self.collect_ready(cache, entities, None, true);
+        self.collect_ready(cache, entities, None, true, None);
     }
 
     pub(super) fn collect_ready(
@@ -121,6 +121,7 @@ impl Generation {
         entities: &mut EntityArena,
         mut horizon: Option<&mut super::horizon::Horizon>,
         spawn_passive: bool,
+        mut circuit: Option<&mut super::redstone::Circuit>,
     ) {
         while let Ok((pos, col)) = self.ready.try_recv() {
             let distant = self.distant.remove(&pos);
@@ -147,6 +148,9 @@ impl Generation {
                                 .filter_map(|e| entities.insert(e).ok())
                                 .collect(),
                         );
+                    }
+                    if let Some(c) = circuit.as_deref_mut() {
+                        c.discover(pos, &col);
                     }
                     cache.columns.insert(pos, col);
                 }
@@ -228,7 +232,7 @@ mod tests {
             let until = Instant::now() + std::time::Duration::from_secs(10);
             while !queue.pending.is_empty() {
                 assert!(Instant::now() < until);
-                queue.collect_ready(cache, entities, Some(horizon), true);
+                queue.collect_ready(cache, entities, Some(horizon), true, None);
                 std::thread::yield_now();
             }
         };

@@ -305,6 +305,10 @@ impl Manager {
         } else {
             None
         };
+        let mut store = store;
+        let saved = store.as_mut().and_then(|store| store.circuit.take());
+        let tick = saved.as_ref().map_or(0, |s| s.tick);
+        let circuit = crate::sim::redstone::Circuit::load(&world, saved, self.seed);
         let room = Room {
             arrivals: Vec::with_capacity(16),
             tier: Default::default(),
@@ -322,7 +326,7 @@ impl Manager {
             notifications,
             scripts,
             store,
-            circuit: Default::default(),
+            circuit,
             changed: Vec::new(),
             furnaces: HashMap::new(),
             autosave: true,
@@ -331,7 +335,7 @@ impl Manager {
             players: Vec::new(),
             last_bulk: None,
             entities,
-            tick: 0,
+            tick,
             signs: HashMap::new(),
             time: 0,
             weather: false,

@@ -52,6 +52,7 @@ impl Room {
                 }
             }
             Action::Move { pos, look, ground } => self.movement(i, pos, look, ground),
+            Action::Sneak(b) => self.players[i].sneak = b,
             Action::Sprint(b) => self.players[i].sprint = b,
             Action::Ability(b) => {
                 let a = &mut self.players[i];
@@ -147,12 +148,16 @@ impl Room {
                     return None;
                 }
                 let id = block >> 4;
-                if matches!(id, 58 | 61 | 62 | 116 | 145) {
+                let player=&self.players[i];
+                let use_block=!player.sneak || player.inv.slots[36+usize::from(player.inv.held)].is_none();
+                if use_block && matches!(id, 23 | 54 | 58 | 61 | 62 | 116 | 145 | 146 | 154 | 158) {
                     self.open_window(i, pos, id);
                     return None;
                 }
-                if matches!(id, 69 | 77) {
-                    let _ = self.set_block(pos, block ^ 8);
+                if use_block && player.mode!=3 && let Some(next) = super::super::redstone::interact(block) {
+                    if next != block {
+                        let _ = self.set_block(pos, next);
+                    }
                     return None;
                 }
                 let a = &self.players[i];
@@ -168,11 +173,14 @@ impl Room {
                     let slot = 36 + usize::from(a.inv.held);
                     if let Ok(y) = u8::try_from(i32::from(pos.1) + offset.1)
                         && let Some(Stack { id, damage, .. }) = a.inv.slots[slot]
-                        && (1..=197).contains(&id)
                     {
                         let at = (pos.0 + offset.0, y, pos.2 + offset.2);
-                        let state = ((id as u16) << 4) | (damage as u16 & 15);
-                        if self.world.block(at) == 0 && self.set_block(at, state).is_ok() {
+                        if self.world.block(at) == 0
+                            && let Some(state) = super::super::redstone::placed(
+                                id, damage, face, a.look[0], a.pos, at,
+                            )
+                            && self.set_block(at, state).is_ok()
+                        {
                             let a = &mut self.players[i];
                             if a.mode == 0 {
                                 crate::sim::crafting::consume(&mut a.inv.slots[slot]);

@@ -186,12 +186,11 @@ fn run(room: &mut Room, i: usize, line: &str) -> io::Result<Option<String>> {
             )));
         }
         "save-all" | "save-on" | "save-off" => {
-            let store = room
-                .store
+            room.store
                 .as_ref()
                 .ok_or(invalid("This world is ephemeral"))?;
             if name == "save-all" {
-                let ok = store.save(room.world.edits.clone());
+                let ok = room.save_world();
                 room.players[i].tell(if ok { "Save queued" } else { "Save queue busy" });
             } else {
                 room.autosave = name == "save-on";

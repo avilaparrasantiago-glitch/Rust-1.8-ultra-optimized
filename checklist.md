@@ -34,7 +34,7 @@
 ## Phase 4 — Gameplay Mechanics
 
 - [x] T4.1 · Implement Anvil and Enchantment Table windows and transaction validation.
-- [ ] T4.2 · Verify every Redstone component, signal strength, and update ordering in Vanilla circuits.
+- [x] T4.2 · Verify every Redstone component, signal strength, and update ordering in Vanilla circuits. See the [T4.2 verification record](CHANGELOG_AND_BENCHMARKS.md) for the circuits and server versions exercised.
 - [ ] T4.3 · Implement mob AI state machines, grid $A^*$ pathfinding, light/biome spawning, and distance despawning.
 - [ ] T4.4 · Complete hotbar number-key swaps in containers and double-click stack collection in inventories and containers.
 - [ ] T4.5 · Complete villagers, trading, iron golems, 8:1 Nether portal travel, and the Ender Dragon lifecycle through the exit portal.

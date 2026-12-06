@@ -60,6 +60,8 @@ fn spawn(id: i32, e: &Entity, pos: [i32; 3]) -> (Packet, Option<Packet>) {
     let packet_id = match e.kind {
         EntityKind::Item(_)
         | EntityKind::Arrow
+        | EntityKind::Object { .. }
+        | EntityKind::PrimedTnt { .. }
         | EntityKind::EndCrystal { .. }
         | EntityKind::EnderEye { .. } => 0x0e,
         EntityKind::Mob { .. } | EntityKind::Villager { .. } => 0x0f,
@@ -70,6 +72,8 @@ fn spawn(id: i32, e: &Entity, pos: [i32; 3]) -> (Packet, Option<Packet>) {
         match e.kind {
             EntityKind::Item(_) => w.put_u8(2),
             EntityKind::Arrow => w.put_u8(60),
+            EntityKind::Object { kind, .. } => w.put_u8(kind),
+            EntityKind::PrimedTnt { .. } => w.put_u8(50),
             EntityKind::EnderEye { .. } => w.put_u8(72),
             EntityKind::EndCrystal { .. } => w.put_u8(51),
             EntityKind::Mob { kind } => w.put_u8(kind),
@@ -92,9 +96,21 @@ fn spawn(id: i32, e: &Entity, pos: [i32; 3]) -> (Packet, Option<Packet>) {
                 }
                 w.put_u8(0x7f);
             }
-            EntityKind::Arrow | EntityKind::Item(_) | EntityKind::EnderEye { .. } => {
+            EntityKind::PrimedTnt { .. }
+            | EntityKind::Arrow
+            | EntityKind::Item(_)
+            | EntityKind::EnderEye { .. } => {
                 w.put_u16(0);
                 w.put_i32(0);
+            }
+            EntityKind::Object { data, .. } => {
+                w.put_u16(0);
+                w.put_i32(data);
+                if data > 0 {
+                    for v in e.velocity {
+                        w.put_i16((v.clamp(-3.9, 3.9) * 8000.) as i16);
+                    }
+                }
             }
             EntityKind::EndCrystal { yaw } => {
                 w.put_u8(0);
